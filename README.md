@@ -12,7 +12,7 @@ Repository: [Kennjenga/Mobileflow](https://github.com/Kennjenga/Mobileflow). Pub
 npm run website:serve
 ```
 
-Open **http://127.0.0.1:4173** for the landing page, 14 searchable guides and a release-progress dashboard. The website has no device bridge. Its reviewed release snapshot is separate from browser-local planning notes. Export/import notes to transfer them; they do not change verified gates or automatically sync with GitHub or VS Code.
+Open **http://127.0.0.1:4173** for the landing page, 15 searchable guides and a release-progress dashboard. Start with the [UI walkthrough](http://127.0.0.1:4173/#docs/ui-guide) for the VS Code sidebar, workflow builder and external xtool build path. The website has no device bridge. Its reviewed release snapshot is separate from browser-local planning notes. Export/import notes to transfer them; they do not change verified gates or automatically sync with GitHub or VS Code.
 
 See [website/README.md](website/README.md) for operation and content maintenance. The site uses local assets, supports GitHub Pages repository subpaths and needs no framework installation.
 

@@ -1,7 +1,9 @@
 const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),assert=require('node:assert/strict');
 const root=path.resolve(__dirname,'..'),site=path.join(root,'website');
 const context={window:{}};vm.runInNewContext(fs.readFileSync(path.join(site,'content.js'),'utf8'),context);
-const content=context.window.MOBILEFLOW_CONTENT, snapshot=JSON.parse(fs.readFileSync(path.join(site,'progress.json'),'utf8'));
+const snapshotName='progress-20261014-iphone-assessment.json';
+assert.ok(fs.readFileSync(path.join(site,'app.js'),'utf8').includes(`fetch('${snapshotName}'`),'Website must load the checked progress snapshot');
+const content=context.window.MOBILEFLOW_CONTENT, snapshot=JSON.parse(fs.readFileSync(path.join(site,snapshotName),'utf8'));
 assert.equal(snapshot.schemaVersion,1);assert.equal(snapshot.version,JSON.parse(fs.readFileSync(path.join(root,'package.json'),'utf8')).version);
 const articleIds=new Set();for(const article of content.articles){assert.ok(!articleIds.has(article.id));articleIds.add(article.id);assert.ok(article.title&&article.body&&article.description);for(const match of article.body.matchAll(/href="#docs\/([^"#]+)"/g))assert.ok(content.articles.some(a=>a.id===match[1]),`Missing article ${match[1]}`);for(const match of article.body.matchAll(/<pre><code>([\s\S]*?)<\/code><\/pre>/g)){if(match[1].trim().startsWith('{'))JSON.parse(match[1]);}}
 const statuses=new Set(['PASS','PENDING','BLOCKED','FAIL']);const gates=new Set();for(const gate of snapshot.gates){assert.ok(!gates.has(gate.id));gates.add(gate.id);assert.ok(statuses.has(gate.status));assert.ok(['Android','iOS','Shared'].includes(gate.platform));assert.ok(gate.title&&gate.detail&&gate.evidence);assert.ok(/^\d{4}-\d{2}-\d{2}$/.test(gate.date));}

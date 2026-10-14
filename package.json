@@ -29,7 +29,8 @@
   "scripts": {
     "compile": "tsc -p . && tsc -p tsconfig.webview.json",
     "watch": "tsc -watch -p .",
-    "test": "npm run compile && node --test out/test/*.test.js",
+    "test": "npm run compile && node scripts/test.cjs",
+    "assess": "node scripts/assess.cjs",
     "vscode:prepublish": "npm run compile",
     "package": "node scripts/package.cjs",
     "website:serve": "node scripts/website-server.cjs",
