@@ -1,0 +1,296 @@
+{
+  "name": "mobileflow",
+  "displayName": "MobileFlow",
+  "description": "Android automation and experimental iOS workflow planning for VS Code.",
+  "version": "0.4.0-preview.1",
+  "publisher": "mobileflow-local",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Kennjenga/Mobileflow.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Kennjenga/Mobileflow/issues"
+  },
+  "engines": {
+    "vscode": "^1.95.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "extensionKind": [
+    "ui"
+  ],
+  "main": "./out/src/extension.js",
+  "activationEvents": [
+    "onStartupFinished",
+    "onWebviewPanel:mobileflow.workflowEditor"
+  ],
+  "scripts": {
+    "compile": "tsc -p . && tsc -p tsconfig.webview.json",
+    "watch": "tsc -watch -p .",
+    "test": "npm run compile && node --test out/test/*.test.js",
+    "vscode:prepublish": "npm run compile",
+    "package": "node scripts/package.cjs",
+    "website:serve": "node scripts/website-server.cjs",
+    "website:check": "node scripts/check-website.cjs",
+    "github:check": "node scripts/check-github.cjs"
+  },
+  "contributes": {
+    "commands": [
+      {
+        "command": "mobileflow.refreshDevices",
+        "title": "Refresh Devices",
+        "category": "MobileFlow",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "mobileflow.selectDevice",
+        "title": "Select Active Device",
+        "category": "MobileFlow",
+        "icon": "$(check)"
+      },
+      {
+        "command": "mobileflow.screenshot",
+        "title": "Capture Screenshot",
+        "category": "MobileFlow",
+        "icon": "$(device-camera)"
+      },
+      {
+        "command": "mobileflow.installApk",
+        "title": "Install APK",
+        "category": "MobileFlow",
+        "icon": "$(package)"
+      },
+      {
+        "command": "mobileflow.clearAppData",
+        "title": "Clear Application Data",
+        "category": "MobileFlow",
+        "icon": "$(trash)"
+      },
+      {
+        "command": "mobileflow.startLogcat",
+        "title": "Start Logcat",
+        "category": "MobileFlow",
+        "icon": "$(output)"
+      },
+      {
+        "command": "mobileflow.stopLogcat",
+        "title": "Stop Logcat",
+        "category": "MobileFlow",
+        "icon": "$(debug-stop)"
+      },
+      {
+        "command": "mobileflow.launchEmulator",
+        "title": "Launch Emulator",
+        "category": "MobileFlow",
+        "icon": "$(play)"
+      },
+      {
+        "command": "mobileflow.runWorkflow",
+        "title": "Run Workflow",
+        "category": "MobileFlow",
+        "icon": "$(play)"
+      },
+      {
+        "command": "mobileflow.cancelWorkflow",
+        "title": "Cancel All Workflows",
+        "category": "MobileFlow",
+        "icon": "$(debug-stop)"
+      },
+      {
+        "command": "mobileflow.saveWorkflow",
+        "title": "Import and Save Workflow",
+        "category": "MobileFlow",
+        "icon": "$(add)"
+      },
+      {
+        "command": "mobileflow.newWorkflow",
+        "title": "New Visual Workflow",
+        "category": "MobileFlow",
+        "icon": "$(add)"
+      },
+      {
+        "command": "mobileflow.editWorkflow",
+        "title": "Open Workflow Builder",
+        "category": "MobileFlow",
+        "icon": "$(edit)"
+      },
+      {
+        "command": "mobileflow.duplicateWorkflow",
+        "title": "Duplicate Workflow",
+        "category": "MobileFlow",
+        "icon": "$(copy)"
+      }
+    ],
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "mobileflow",
+          "title": "MobileFlow",
+          "icon": "media/mobileflow.svg"
+        }
+      ]
+    },
+    "views": {
+      "mobileflow": [
+        {
+          "id": "mobileflow.devices",
+          "name": "Devices"
+        },
+        {
+          "id": "mobileflow.emulators",
+          "name": "Available Emulators"
+        },
+        {
+          "id": "mobileflow.workflows",
+          "name": "Workflows"
+        }
+      ]
+    },
+    "menus": {
+      "view/title": [
+        {
+          "command": "mobileflow.refreshDevices",
+          "when": "view == mobileflow.devices",
+          "group": "navigation"
+        },
+        {
+          "command": "mobileflow.stopLogcat",
+          "when": "view == mobileflow.devices",
+          "group": "navigation"
+        },
+        {
+          "command": "mobileflow.refreshDevices",
+          "when": "view == mobileflow.emulators",
+          "group": "navigation"
+        },
+        {
+          "command": "mobileflow.runWorkflow",
+          "when": "view == mobileflow.workflows",
+          "group": "navigation"
+        },
+        {
+          "command": "mobileflow.cancelWorkflow",
+          "when": "view == mobileflow.workflows",
+          "group": "navigation"
+        },
+        {
+          "command": "mobileflow.saveWorkflow",
+          "when": "view == mobileflow.workflows",
+          "group": "navigation"
+        },
+        {
+          "command": "mobileflow.newWorkflow",
+          "when": "view == mobileflow.workflows",
+          "group": "navigation@0"
+        },
+        {
+          "command": "mobileflow.editWorkflow",
+          "when": "view == mobileflow.workflows",
+          "group": "navigation@1"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "mobileflow.selectDevice",
+          "when": "view == mobileflow.devices && viewItem == mobileflow.onlineDevice",
+          "group": "inline"
+        },
+        {
+          "command": "mobileflow.screenshot",
+          "when": "view == mobileflow.devices && viewItem == mobileflow.onlineDevice",
+          "group": "actions"
+        },
+        {
+          "command": "mobileflow.installApk",
+          "when": "view == mobileflow.devices && viewItem == mobileflow.onlineDevice",
+          "group": "actions"
+        },
+        {
+          "command": "mobileflow.clearAppData",
+          "when": "view == mobileflow.devices && viewItem == mobileflow.onlineDevice",
+          "group": "actions"
+        },
+        {
+          "command": "mobileflow.startLogcat",
+          "when": "view == mobileflow.devices && viewItem == mobileflow.onlineDevice",
+          "group": "actions"
+        },
+        {
+          "command": "mobileflow.launchEmulator",
+          "when": "view == mobileflow.emulators && viewItem == mobileflow.avd",
+          "group": "inline"
+        },
+        {
+          "command": "mobileflow.runWorkflow",
+          "when": "view == mobileflow.workflows && (viewItem == mobileflow.workflow || viewItem == mobileflow.savedWorkflow)",
+          "group": "inline"
+        },
+        {
+          "command": "mobileflow.editWorkflow",
+          "when": "view == mobileflow.workflows && (viewItem == mobileflow.workflow || viewItem == mobileflow.savedWorkflow || viewItem == mobileflow.savedIosWorkflow)",
+          "group": "inline@0"
+        },
+        {
+          "command": "mobileflow.duplicateWorkflow",
+          "when": "view == mobileflow.workflows && (viewItem == mobileflow.savedWorkflow || viewItem == mobileflow.savedIosWorkflow)",
+          "group": "actions"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "MobileFlow",
+      "properties": {
+        "mobileflow.sdkPath": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "description": "Absolute Android SDK root. Falls back to ANDROID_HOME, ANDROID_SDK_ROOT, the default Windows SDK, and PATH."
+        },
+        "mobileflow.adbPath": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "description": "Absolute ADB executable path, overriding SDK discovery."
+        },
+        "mobileflow.emulatorPath": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "description": "Absolute Android emulator executable path, overriding SDK discovery."
+        },
+        "mobileflow.ios.enabled": {
+          "type": "boolean",
+          "default": false,
+          "scope": "machine",
+          "description": "Opt in to read-only xtool iPhone discovery in trusted workspaces. Does not pair, authorize, install, launch, or configure devices."
+        },
+        "mobileflow.ios.xtoolPath": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "description": "Absolute xtool 1.21.0 executable path; use a Linux path inside the configured WSL distribution on Windows."
+        },
+        "mobileflow.ios.wslDistribution": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "description": "Dedicated existing WSL development distribution for iOS discovery on Windows. Docker internal distributions are rejected."
+        },
+        "mobileflow.ios.pythonPath": {
+          "type": "string",
+          "default": "/usr/bin/python3",
+          "scope": "machine",
+          "description": "Absolute Python 3 path for the bundled read-only process supervisor, inside WSL on Windows. No dependencies are installed automatically."
+        }
+      }
+    }
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/vscode": "~1.95.0",
+    "@vscode/vsce": "^3.0.0",
+    "typescript": "^5.7.0"
+  }
+}

@@ -1,0 +1,42 @@
+# Changelog
+
+## 0.4.0-preview.1 (local preview)
+
+- Optional xtool 1.21.0 USB discovery with machine-scoped settings, discovery-only iPhone entries and explicit authorization-unknown status. Windows uses a dedicated WSL distribution; iOS remains disabled by default.
+- Bounded Python process supervisor with cancellation, owned process-group cleanup and actionable missing-runtime/USB-service errors. No trust, account, SDK or USB-forwarding setup is performed automatically.
+- Platform selection and an iOS Device Identity planning template in the visual builder. Save, reopen, duplicate and validated JSON import/export are available; iOS execution, deployment and signing remain disabled.
+- Preserve Android version 1 workflows and storage. Store iOS version 2 plans separately; protect cross-platform identities, update conflicts and legacy Android drafts.
+- Android command capability guards and platform-scoped discovery keep optional iOS failures isolated from Android operations.
+- This local preview is not a qualified iOS automation release. Physical iPhone, native Linux/macOS and earlier Android hardware gates remain open.
+
+## 0.3.0
+
+- Isolate draft recovery in an extension-owned file; serialize workflow and selected-device profile writes to protect saved workflows during rapid editing.
+
+- Visual workflow builder with approved step catalog, parameter forms, add/remove/reorder, templates and actionable validation.
+- Profile-backed create/edit/reopen/duplicate with explicit update confirmation and conflict detection; original create-only import behavior remains intact.
+- Existing serial-bound workflow engine powers editor progress, errors and scoped cancellation.
+- Restrictive webview CSP, validated typed host messages, local assets, bounded JSON import and non-overwriting export.
+- Separate draft recovery, panel lifecycle cleanup and preserved v0.1/v0.2 VSIX baselines.
+
+## 0.2.0
+
+- Three sequential Android workflows: Install & Launch, Restart & Inspect, and Debug Snapshot.
+- Native Workflows sidebar with step previews, input prompts, target confirmation, progress, cancellation and summaries.
+- Validated version 1 JSON workflows can be imported and saved in the current VS Code profile. No automatic execution, arbitrary commands, scripts or workflow data clearing.
+- Each run binds one serial, stops on failure or disconnect, and prevents overlapping device operations. Cancellation reaches owned ADB commands and releases the device for retry.
+- Android launch/stop, metadata and bounded log actions reuse the existing ADB client. Launch uses the app launcher or an optional explicit activity class.
+- Screenshot, metadata and log artifacts use unique run folders in extension storage and never overwrite existing files. Interactive Logcat remains separate.
+- Reset & Reinstall is deferred. Physical-device workflow regression and a real unauthorized-device scenario remain unverified; see the project verification report.
+
+## 0.1.0
+
+- Stability and UX: cancellable command progress, operation stages, duplicate-action protection, actionable Android errors, and full diagnostics in Output.
+- Connection checks every five seconds while a MobileFlow view or Logcat is active; quiet retries and safe handling of temporary discovery failures and reconnection.
+- Windows emulator centering now shows the owned phone window, which could remain hidden when launched by a background process.
+
+- Emulators launched on Windows open centered in the usable screen area.
+
+- Initial Android support: discovery, active-device selection, screenshot capture, APK installation, confirmed application-data clearing, Logcat, and emulator management.
+- Windows SDK discovery, configurable SDK/executable paths, VS Code sidebar, F5 debugging, automated tests, and local VSIX packaging.
+- Hardware verification fix: Windows cleanup terminates the owned emulator process tree so QEMU does not survive extension deactivation.

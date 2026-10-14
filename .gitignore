@@ -1,0 +1,37 @@
+node_modules/
+out/
+*.vsix
+.test-*/
+artifacts/
+
+# Local credentials, editor profiles and generated caches
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.keystore
+*.jks
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db
+.openai/
+
+# Historical reports contain physical-device identities and machine paths.
+# Keep them on this computer; public guides live in website/ and the files below.
+docs/*-handoff.txt
+docs/phase*-handoff.txt
+docs/next-session-prompt.txt
+docs/hardware-testing.html
+docs/workflow-verification.html
+docs/release-validation.html
+docs/builder-verification.html
+docs/ios-foundations.html
+docs/ios-runtime-verification.html
+docs/ios-workflow-verification.html
+docs/ios-preview-package-verification.html
+test/hardware/
+scripts/verifyIosPlanner.cjs

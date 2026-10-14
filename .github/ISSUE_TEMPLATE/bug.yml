@@ -1,0 +1,26 @@
+name: Bug report
+description: Report a reproducible MobileFlow problem.
+title: "[Bug] "
+body:
+  - type: markdown
+    attributes:
+      value: "Remove device serials, phone names, account details, APKs, screenshots and private logs before submitting. Use SECURITY.md for vulnerabilities."
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      description: Include expected and actual behavior.
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Versions
+      description: MobileFlow, VS Code, OS, Android/iOS and relevant tooling versions.
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Sanitized diagnostics
+      description: Relevant error text; no credentials or physical device identities.
