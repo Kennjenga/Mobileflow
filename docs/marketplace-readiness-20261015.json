@@ -1,0 +1,79 @@
+{
+  "schemaVersion": 1,
+  "reviewDate": "2026-10-15",
+  "scope": "Marketplace preparation; no publication or release-signoff change",
+  "sourceVersion": "0.4.0-preview.1",
+  "sourcePublisher": "mobileflow-local",
+  "proposedPublisher": "jenga",
+  "publisherOwnership": "BLOCKED: not verified; public page access could not establish availability",
+  "numericVersion": "BLOCKED: owner requested no version change until review",
+  "channel": "pre-release when approved",
+  "localReviewVsix": "mobileflow-marketplace-review-20261015-local-r2.vsix",
+  "localReviewSha256": "a524fc3f7c1e1c6e228c9f6fe64d17882883e0ae5bdf9ddc04754fdecac226f3",
+  "localReviewIsMarketplaceReady": false,
+  "verification": [
+    {
+      "check": "Automated tests",
+      "status": "PASS",
+      "detail": "108 total: 107 passed, one Windows-only skip"
+    },
+    {
+      "check": "Clean source build",
+      "status": "PASS",
+      "detail": "Git-visible working-file copy; npm ci --ignore-scripts, tests, website validation, repository scan and audit passed"
+    },
+    {
+      "check": "Dependency audit",
+      "status": "PASS",
+      "detail": "Zero vulnerabilities after pinning @vscode/vsce 4.0.0; no global dependencies installed"
+    },
+    {
+      "check": "Exact local VSIX smoke test",
+      "status": "PASS",
+      "detail": "Six checks in isolated native Linux VS Code host; Android fixture enumeration only; zero iOS runtime calls"
+    },
+    {
+      "check": "Initial host probe",
+      "status": "FAIL",
+      "detail": "Harness expected a static editor title; actual editor title uses the draft name. Failed log retained. Corrected probe passed without production runtime changes."
+    },
+    {
+      "check": "Marketplace metadata gate",
+      "status": "BLOCKED",
+      "detail": "Numeric version, publisher ownership and matching source publisher intentionally unresolved"
+    },
+    {
+      "check": "Full platform/hardware qualification",
+      "status": "PENDING",
+      "detail": "Hosted CI, native macOS/Windows, Android recovery, real authorization loss and iPhone service reliability remain open"
+    }
+  ],
+  "listingAssets": {
+    "readme": "README.md",
+    "icon": "media/mobileflow.png",
+    "iconPixels": [
+      256,
+      256
+    ],
+    "uiGuide": "README.md UI walkthrough; source website also has a guide"
+  },
+  "remainingOwnerActions": [
+    "Register or confirm ownership of jenga through Marketplace publisher management",
+    "Approve numeric version and source publisher change; review the extension ID/storage migration implications",
+    "Configure private vulnerability reporting and verify public listing links",
+    "Review current package and hosted CI before separately authorizing submission"
+  ],
+  "publicationAuthorized": false,
+  "published": false,
+  "gitTagsCreated": false,
+  "iosExecutionEnabled": false,
+  "previousReportsPreserved": true,
+  "historicalSixVsixAccountedFor": false,
+  "evidence": [
+    "artifacts/marketplace-readiness-20261015-KThcI7/clean-source-results.json",
+    "artifacts/marketplace-local-host-4rbtnkvw/host-results.json",
+    "artifacts/marketplace-local-host-r2-8ylhi1ar/host-results.json",
+    "artifacts/marketplace-final-host-vtnvjh3v/package-review.json",
+    "artifacts/marketplace-final-host-vtnvjh3v/host-results.json"
+  ]
+}

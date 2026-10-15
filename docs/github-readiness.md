@@ -1,5 +1,7 @@
 # GitHub preparation assessment
 
+Historical preparation record. For the current assessment, see [Marketplace readiness, 15 October 2026](marketplace-readiness-20261015.json). The historical claims below are not current re-verification of missing hardware evidence.
+
 Reviewed 14 October 2026. This is repository and website readiness, not full extension release sign-off.
 
 | Item | Status | Evidence / limit |

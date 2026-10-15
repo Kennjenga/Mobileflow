@@ -1,3 +1,4 @@
+import { ProjectBuildController } from './build/ProjectBuildController';
 import { XtoolResolver } from './platforms/ios/XtoolResolver';
 import { XtoolTransport } from './platforms/ios/XtoolTransport';
 import { XtoolClient } from './platforms/ios/XtoolClient';
@@ -30,10 +31,24 @@ import { WorkflowEditorPanel } from './editor/WorkflowEditorPanel';
 let cleanup: (() => void) | undefined;
 
 export function activate(context: vscode.ExtensionContext): void {
+  context.subscriptions.push(vscode.commands.registerCommand('mobileflow.showSidebar', () => vscode.commands.executeCommand('workbench.view.extension.mobileflow')));
   let stopped = false;
   const profileStorage = serializedProfileStorage(context.globalState);
   const output = vscode.window.createOutputChannel('MobileFlow');
   const logOutput = vscode.window.createOutputChannel('MobileFlow Logcat');
+  const buildOutput = vscode.window.createOutputChannel('MobileFlow Build');
+  const projectBuild = new ProjectBuildController(buildOutput, { get: () => profileStorage.get('mobileflow.projectFolders.v1'), set: folders => profileStorage.update('mobileflow.projectFolders.v1', folders) });
+  const projectBuildView = vscode.window.createTreeView('mobileflow.projectBuild', { treeDataProvider: projectBuild });
+  context.subscriptions.push(buildOutput, projectBuild, projectBuildView,
+    vscode.commands.registerCommand('mobileflow.selectBuildProject', () => projectBuild.select()),
+    vscode.commands.registerCommand('mobileflow.addBuildProjects', () => projectBuild.select()),
+    vscode.commands.registerCommand('mobileflow.removeBuildProject', (folder) => projectBuild.remove(folder)),
+    vscode.commands.registerCommand('mobileflow.prepareAndroidProject', (folder) => projectBuild.prepareAndroid(folder)),
+    vscode.commands.registerCommand('mobileflow.buildProject', (folder) => projectBuild.build(folder)),
+    vscode.commands.registerCommand('mobileflow.cancelProjectBuild', () => projectBuild.cancel()),
+    vscode.commands.registerCommand('mobileflow.showBuildOutput', () => projectBuild.showOutput()),
+    vscode.commands.registerCommand('mobileflow.revealBuildArtifact', (file: unknown) => projectBuild.reveal(file)));
+  void projectBuild.restore();
   const runner = new ProcessRunner();
   const resolver = new ToolResolver(() => {
     const config = vscode.workspace.getConfiguration('mobileflow');
@@ -125,7 +140,7 @@ export function activate(context: vscode.ExtensionContext): void {
   );
   const stopCommands = registerDeviceCommands(context, manager, adb, emulators, logs, output, logOutput, () => refresh(false), coordinator);
   const stopWorkflows = registerWorkflowCommands(context, manager, workflows, workflowStore, workflowTree, output, workflowRuns);
-  cleanup = () => { if (stopped) return; stopped = true; editor.dispose(); stopWorkflows(); stopCommands(); monitor.dispose(); logs.dispose(); manager.dispose(); xtoolTransport.dispose(); runner.dispose(); };
+  cleanup = () => { if (stopped) return; stopped = true; projectBuild.dispose(); editor.dispose(); stopWorkflows(); stopCommands(); monitor.dispose(); logs.dispose(); manager.dispose(); xtoolTransport.dispose(); runner.dispose(); };
   context.subscriptions.unshift({ dispose: () => cleanup?.() });
   context.subscriptions.push(workflows, workflowTree, workflowView, workflowView.onDidChangeVisibility(event => { if (event.visible) void refreshDevices(false); }));
   monitor.start();

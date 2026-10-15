@@ -1,9 +1,9 @@
 {
   "name": "mobileflow",
   "displayName": "MobileFlow",
-  "description": "Android automation and experimental iOS workflow planning for VS Code.",
-  "version": "0.4.0-preview.1",
-  "publisher": "mobileflow-local",
+  "description": "Android project builds, device automation and experimental iOS workflow planning for VS Code.",
+  "version": "0.4.0",
+  "publisher": "jenga",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -35,7 +35,10 @@
     "package": "node scripts/package.cjs",
     "website:serve": "node scripts/website-server.cjs",
     "website:check": "node scripts/check-website.cjs",
-    "github:check": "node scripts/check-github.cjs"
+    "github:check": "node scripts/check-github.cjs",
+    "marketplace:check": "node scripts/check-marketplace.cjs",
+    "marketplace:package": "node scripts/package.cjs --marketplace",
+    "install:local": "node scripts/install-local.cjs"
   },
   "contributes": {
     "commands": [
@@ -122,6 +125,66 @@
         "title": "Duplicate Workflow",
         "category": "MobileFlow",
         "icon": "$(copy)"
+      },
+      {
+        "command": "mobileflow.stopEmulator",
+        "title": "Stop Emulator",
+        "category": "MobileFlow",
+        "icon": "$(debug-stop)"
+      },
+      {
+        "command": "mobileflow.selectBuildProject",
+        "title": "Choose App or APK Folder",
+        "category": "MobileFlow",
+        "icon": "$(folder-opened)"
+      },
+      {
+        "command": "mobileflow.buildProject",
+        "title": "Build Android Debug APK",
+        "category": "MobileFlow",
+        "icon": "$(play)"
+      },
+      {
+        "command": "mobileflow.cancelProjectBuild",
+        "title": "Cancel Project Build",
+        "category": "MobileFlow",
+        "icon": "$(debug-stop)"
+      },
+      {
+        "command": "mobileflow.showBuildOutput",
+        "title": "Show Project Build Output",
+        "category": "MobileFlow",
+        "icon": "$(output)"
+      },
+      {
+        "command": "mobileflow.showSidebar",
+        "title": "Show Sidebar",
+        "category": "MobileFlow",
+        "icon": "$(device-mobile)"
+      },
+      {
+        "command": "mobileflow.installApkFromFolder",
+        "title": "Install APK from Folder",
+        "category": "MobileFlow",
+        "icon": "$(folder-opened)"
+      },
+      {
+        "command": "mobileflow.prepareAndroidProject",
+        "title": "Prepare Expo Android Project",
+        "category": "MobileFlow",
+        "icon": "$(tools)"
+      },
+      {
+        "command": "mobileflow.addBuildProjects",
+        "title": "Add Project Folders",
+        "category": "MobileFlow",
+        "icon": "$(new-folder)"
+      },
+      {
+        "command": "mobileflow.removeBuildProject",
+        "title": "Remove Project from List",
+        "category": "MobileFlow",
+        "icon": "$(close)"
       }
     ],
     "viewsContainers": {
@@ -135,6 +198,10 @@
     },
     "views": {
       "mobileflow": [
+        {
+          "id": "mobileflow.projectBuild",
+          "name": "Build Projects"
+        },
         {
           "id": "mobileflow.devices",
           "name": "Devices"
@@ -190,32 +257,37 @@
           "command": "mobileflow.editWorkflow",
           "when": "view == mobileflow.workflows",
           "group": "navigation@1"
+        },
+        {
+          "command": "mobileflow.addBuildProjects",
+          "when": "view == mobileflow.projectBuild",
+          "group": "navigation@0"
         }
       ],
       "view/item/context": [
         {
           "command": "mobileflow.selectDevice",
-          "when": "view == mobileflow.devices && viewItem == mobileflow.onlineDevice",
+          "when": "view == mobileflow.devices && viewItem =~ /^mobileflow\\.online(Device|Emulator)$/",
           "group": "inline"
         },
         {
           "command": "mobileflow.screenshot",
-          "when": "view == mobileflow.devices && viewItem == mobileflow.onlineDevice",
+          "when": "view == mobileflow.devices && viewItem =~ /^mobileflow\\.online(Device|Emulator)$/",
           "group": "actions"
         },
         {
           "command": "mobileflow.installApk",
-          "when": "view == mobileflow.devices && viewItem == mobileflow.onlineDevice",
+          "when": "view == mobileflow.devices && viewItem =~ /^mobileflow\\.online(Device|Emulator)$/",
           "group": "actions"
         },
         {
           "command": "mobileflow.clearAppData",
-          "when": "view == mobileflow.devices && viewItem == mobileflow.onlineDevice",
+          "when": "view == mobileflow.devices && viewItem =~ /^mobileflow\\.online(Device|Emulator)$/",
           "group": "actions"
         },
         {
           "command": "mobileflow.startLogcat",
-          "when": "view == mobileflow.devices && viewItem == mobileflow.onlineDevice",
+          "when": "view == mobileflow.devices && viewItem =~ /^mobileflow\\.online(Device|Emulator)$/",
           "group": "actions"
         },
         {
@@ -237,6 +309,33 @@
           "command": "mobileflow.duplicateWorkflow",
           "when": "view == mobileflow.workflows && (viewItem == mobileflow.savedWorkflow || viewItem == mobileflow.savedIosWorkflow)",
           "group": "actions"
+        },
+        {
+          "command": "mobileflow.stopEmulator",
+          "when": "view == mobileflow.devices && viewItem == mobileflow.onlineEmulator",
+          "group": "inline@2"
+        },
+        {
+          "command": "mobileflow.stopEmulator",
+          "when": "view == mobileflow.devices && viewItem == mobileflow.onlineEmulator",
+          "group": "control"
+        },
+        {
+          "command": "mobileflow.installApkFromFolder",
+          "when": "view == mobileflow.devices && viewItem =~ /^mobileflow\\.online(Device|Emulator)$/",
+          "group": "actions@1"
+        },
+        {
+          "command": "mobileflow.removeBuildProject",
+          "when": "view == mobileflow.projectBuild && viewItem == mobileflow.projectFolder",
+          "group": "inline"
+        }
+      ],
+      "explorer/context": [
+        {
+          "command": "mobileflow.installApkFromFolder",
+          "when": "explorerResourceIsFolder && resourceScheme == file",
+          "group": "navigation@9"
         }
       ]
     },
@@ -286,12 +385,45 @@
           "description": "Absolute Python 3 path for the bundled read-only process supervisor, inside WSL on Windows. No dependencies are installed automatically."
         }
       }
-    }
+    },
+    "viewsWelcome": [
+      {
+        "view": "mobileflow.projectBuild",
+        "contents": "Keep several apps or APK folders here. Adding folders never builds or installs them.\n[Add folders\u2026](command:mobileflow.addBuildProjects)\n[Install APK from Folder](command:mobileflow.installApkFromFolder)\nEach folder has its own build and install actions. Select several folders in the picker, or add more later."
+      }
+    ],
+    "taskDefinitions": [
+      {
+        "type": "mobileflow-build",
+        "required": [
+          "runId"
+        ],
+        "properties": {
+          "runId": {
+            "type": "string",
+            "description": "Identifier for a reviewed MobileFlow project build."
+          }
+        }
+      }
+    ]
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
     "@types/vscode": "~1.95.0",
-    "@vscode/vsce": "^3.0.0",
+    "@vscode/vsce": "4.0.0",
     "typescript": "^5.7.0"
-  }
+  },
+  "preview": true,
+  "icon": "media/mobileflow.png",
+  "keywords": [
+    "android",
+    "adb",
+    "workflow",
+    "devices",
+    "automation",
+    "flutter",
+    "react-native",
+    "gradle"
+  ],
+  "homepage": "https://github.com/Kennjenga/Mobileflow"
 }

@@ -19,6 +19,7 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci --ignore-scripts
+      - run: npm audit --audit-level=high --ignore-scripts
       - run: npm test
       - run: npm run website:check
       - run: npm run github:check

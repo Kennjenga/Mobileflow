@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "reviewedAt": "2026-10-15T08:27:29.646977+00:00",
+  "extensionId": "jenga.mobileflow",
+  "version": "0.4.0",
+  "channel": "pre-release",
+  "metadataApprovedByOwner": true,
+  "publisherOwnershipVerified": false,
+  "publicationAuthorized": false,
+  "published": false,
+  "candidate": "mobileflow-jenga-0.4.0-prerelease-review.vsix",
+  "sha256": "6c6c72e4a7c35138bea44d702640d3f9b4af2e2567df42be2a6293670dd865d5",
+  "preReleaseFlagVerified": true,
+  "automated": {
+    "status": "PASS",
+    "total": 109,
+    "passed": 108,
+    "skipped": 1,
+    "evidence": "artifacts/jenga-0.4.0-validation-ROdpAl/tests.json"
+  },
+  "installedHost": {
+    "status": "PASS",
+    "checks": 6,
+    "scope": "Exact new-identity package, native Linux, empty Android fixtures and iOS disabled",
+    "evidence": "artifacts/jenga-0.4.0-host-_76fgsfj/host-results.json"
+  },
+  "packagedRuntimeMatchesTestedBuild": {
+    "status": "PASS",
+    "files": 51
+  },
+  "dependencyAudit": "PASS: zero vulnerabilities",
+  "availableOriginalVsixPreserved": true,
+  "historicalSixVsixAccountedFor": false,
+  "remainingSubmissionItems": [
+    "Verify Marketplace ownership of jenga",
+    "Verify public listing links and private reporting",
+    "Review hosted CI and remaining hardware limitations",
+    "Separately authorize publication"
+  ],
+  "migration": [
+    "Export saved workflows before switching from mobileflow-local.mobileflow",
+    "Disable the old local extension before enabling jenga.mobileflow to avoid duplicate command/view registrations",
+    "Import saved workflows into the new identity; automatic profile-storage migration is not implemented"
+  ],
+  "iosExecutionEnabled": false,
+  "hardwareReadiness": "Unchanged; iPhone daemon fault and remaining recovery/authorization tests are unresolved"
+}

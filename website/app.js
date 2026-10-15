@@ -94,7 +94,7 @@ function route(focus=false) {
 }
 async function start() {
   try {
-    const response=await fetch('progress-20261014-iphone-assessment.json',{cache:'no-cache'});if(!response.ok)throw new Error('Could not load progress snapshot.');snapshot=await response.json();
+    const response=await fetch('progress-20261015-jenga-0.4.0-review.json',{cache:'no-cache'});if(!response.ok)throw new Error('Could not load progress snapshot.');snapshot=await response.json();
     if(snapshot.schemaVersion!==1||!Array.isArray(snapshot.gates)||!Array.isArray(snapshot.milestones)||!Array.isArray(snapshot.verification)||snapshot.gates.some(g=>!['PASS','PENDING','BLOCKED','FAIL'].includes(g.status)))throw new Error('Unsupported progress snapshot.');
     const repo=new URL(snapshot.repositoryUrl);if(repo.protocol==='https:'&&repo.hostname==='github.com')document.querySelector('.repository-link').href=repo.href;
     loadNotes();route();window.addEventListener('hashchange',()=>route(true));

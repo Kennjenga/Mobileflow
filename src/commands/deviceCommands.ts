@@ -1,7 +1,8 @@
 import { requireAndroidCapability, DeviceCapability } from '../core/DeviceCapabilities';
 import * as vscode from 'vscode';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join, relative } from 'node:path';
+import { ApkFile, findFolderApks, inspectApk } from '../platforms/android/apkFiles';
 import { Device } from '../core/Device';
 import { DeviceManager } from '../core/DeviceManager';
 import { AdbClient, validPackageId } from '../platforms/android/AdbClient';
@@ -83,21 +84,57 @@ export function registerDeviceCommands(context: vscode.ExtensionContext, manager
       if (!disposed && choice === 'Open Screenshot') return vscode.commands.executeCommand('vscode.open', uri);
     }).then(undefined, error => { if (!disposed) output.appendLine(`Unable to open screenshot: ${userError(error)}`); });
   });
+  const installFile = async (device: Device, file: string, expected?: ApkFile) => {
+    output.show(true);
+    output.appendLine(`Installing ${file} on ${device.serial}...`);
+    const result = await progress(`Installing APK on ${device.name}`, async (signal, report) => {
+      report('Checking the device connection…'); await verify(device, signal); checkCancelled(signal);
+      if (expected && (await inspectApk(file)).fingerprint !== expected.fingerprint) throw new Error('The APK changed after it was selected. Find it again and review the new file before installing.');
+      checkCancelled(signal); report('Transferring and installing the APK. This may take up to two minutes.');
+      return adb.install(device.serial, file, signal);
+    }, device);
+    output.appendLine(result);
+    void vscode.window.showInformationMessage(`APK installed on ${device.name} (${device.serial}).`);
+  };
   register('installApk', async (item?: Device) => {
     const device = await target(item, 'installApk'); if (!device) return;
     const files = await vscode.window.showOpenDialog({ canSelectMany: false, canSelectFolders: false, filters: { 'Android packages': ['apk'] }, title: `Install APK on ${device.name} (${device.serial})` });
     if (!files?.[0]) return;
     const file = files[0];
     if (file.scheme !== 'file' || !/\.apk$/i.test(file.fsPath)) throw new Error('Choose a local .apk file.');
-    output.show(true);
-    output.appendLine(`Installing ${file.fsPath} on ${device.serial}...`);
-    const result = await progress(`Installing APK on ${device.name}`, async (signal, report) => {
-      report('Checking the device connection…'); await verify(device, signal); checkCancelled(signal);
-      report('Transferring and installing the APK. This may take up to two minutes.');
-      return adb.install(device.serial, file.fsPath, signal);
-    }, device);
-    output.appendLine(result);
-    void vscode.window.showInformationMessage(`APK installed on ${device.name} (${device.serial}).`);
+    await installFile(device, file.fsPath);
+  });
+  register('installApkFromFolder', async (itemOrFolder?: Device | vscode.Uri) => {
+    if (!vscode.workspace.isTrusted) throw new Error('Trust the workspace before selecting an app package to install.');
+    let item: Device | undefined, folder: vscode.Uri | undefined;
+    if (itemOrFolder && 'scheme' in itemOrFolder) folder = itemOrFolder;
+    else item = itemOrFolder;
+    // Supplied device rows are checked before browsing; the live device is bound after file selection.
+    if (item) requireAndroidCapability(item, 'installApk');
+    if (!folder) {
+      const folders = await vscode.window.showOpenDialog({ canSelectMany: false, canSelectFiles: false, canSelectFolders: true,
+        title: 'Find an APK in a project or build folder', openLabel: 'Find APKs' });
+      folder = folders?.[0];
+    }
+    if (!folder) return;
+    if (folder.scheme !== 'file') throw new Error('Choose a local project or build folder available on this machine.');
+    const found = await progress('Finding Android APKs', signal => findFolderApks(folder!.fsPath, signal));
+    if (!found.files.length) throw new Error('No non-empty app APK found. Build the app first, or choose the folder containing its APK output. AAB and APKS bundles are not APK files.');
+    let file: ApkFile | undefined = found.files[0];
+    if (found.files.length > 1) {
+      const choice = await vscode.window.showQuickPick(found.files.map(apk => ({ label: basename(apk.path), description: relative(found.root, apk.path),
+        detail: `${(apk.size / 1024 / 1024).toFixed(1)} MB · modified ${new Date(apk.modified).toLocaleString()}`, apk })),
+        { placeHolder: 'Choose the APK variant to install — check debug/release, flavor and architecture', matchOnDescription: true, matchOnDetail: true });
+      file = choice?.apk;
+    }
+    if (!file || disposed) return;
+    const selected = file;
+    const device = await target(item, 'installApk'); if (!device || disposed) return;
+    const answer = await vscode.window.showWarningMessage(`Install ${basename(selected.path)} on ${device.name} (${device.serial})?`, { modal: true,
+      detail: `APK: ${selected.path}\nSize: ${(selected.size / 1024 / 1024).toFixed(1)} MB\nModified: ${new Date(selected.modified).toLocaleString()}\n\nThis may replace an installed app. No app data will be cleared. Only install an APK whose source you trust.` }, 'Install APK');
+    if (answer !== 'Install APK' || disposed) return;
+    if (!vscode.workspace.isTrusted) throw new Error('Workspace trust changed. Review the APK again in a trusted workspace.');
+    await installFile(device, selected.path, selected);
   });
   register('clearAppData', async (item?: Device) => {
     const device = await target(item, 'clearAppData'); if (!device) return;
@@ -126,6 +163,45 @@ export function registerDeviceCommands(context: vscode.ExtensionContext, manager
     }, device);
   });
   register('stopLogcat', () => logs.stop());
+  register('stopEmulator', async (item?: Device) => {
+    const isEmulator = (device: Device) => device.platform === 'android' && device.type === 'emulator'
+      && device.state === 'online' && /^emulator-[0-9]+$/.test(device.serial) && device.id === `android:${device.serial}`;
+    await progress('Checking running emulators', signal => cancellableWait(manager.refresh('android'), signal));
+    let device: Device | undefined;
+    if (item) {
+      if (!isEmulator(item)) throw new Error('Stop Emulator is available only for an online Android emulator.');
+      device = manager.devices.find(current => current.id === item.id && current.serial === item.serial && isEmulator(current));
+      if (!device) throw new Error('This emulator disconnected or is unavailable. Refresh Devices and retry.');
+    } else {
+      const available = manager.devices.filter(isEmulator);
+      if (!available.length) throw new Error('No online Android emulators to stop.');
+      const choice = await vscode.window.showQuickPick(available.map(device => ({ label: device.name, description: device.serial, device })), { placeHolder: 'Choose the running emulator to stop' });
+      device = choice?.device;
+    }
+    if (!device) return;
+    const confirmed = device;
+    const answer = await vscode.window.showWarningMessage(`Stop emulator ${confirmed.name} (${confirmed.serial})?`, {
+      modal: true, detail: 'This closes the virtual device. Unsaved work in running apps may be lost. No app data or virtual devices will be erased. Finish or cancel any active workflow first.'
+    }, 'Stop Emulator');
+    if (answer !== 'Stop Emulator') return;
+    await progress(`Stopping ${confirmed.name}`, async (signal, report) => {
+      await cancellableWait(manager.refresh('android'), signal); checkCancelled(signal);
+      if (!manager.devices.some(current => current.id === confirmed.id && current.serial === confirmed.serial && isEmulator(current))) throw new Error('The confirmed emulator is no longer online. Refresh Devices and retry.');
+      report('Sending shutdown to the confirmed emulator…');
+      await adb.stopEmulator(confirmed.serial, signal);
+      if (logs.serial === confirmed.serial) logs.stop();
+      report('Waiting for the emulator to disconnect…');
+      for (let attempt = 0; attempt < 10; attempt++) {
+        await cancellableWait(manager.refresh('android'), signal); checkCancelled(signal);
+        if (manager.providerErrors.has('android')) throw new Error('Shutdown was requested, but Android discovery failed. Refresh Devices to verify the emulator stopped.');
+        if (!manager.devices.some(current => current.id === confirmed.id)) return;
+        await cancellableWait(new Promise<void>(resolve => setTimeout(resolve, 500)), signal);
+      }
+      throw new Error('Shutdown was requested, but the emulator is still listed. Refresh Devices and check its window before retrying.');
+    }, confirmed);
+    output.appendLine(`Emulator ${confirmed.name} (${confirmed.serial}) stopped; removal from Android discovery confirmed.`);
+    void vscode.window.showInformationMessage(`Emulator ${confirmed.name} (${confirmed.serial}) stopped.`);
+  });
   register('launchEmulator', async (item?: Emulator) => {
     let avd = item;
     if (!avd) {

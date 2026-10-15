@@ -1,3 +1,4 @@
+import { extensionId } from './extensionIdentity';
 import * as vscode from 'vscode';
 import assert from 'node:assert/strict';
 import { readFile, writeFile, mkdir, mkdtemp } from 'node:fs/promises';
@@ -13,7 +14,7 @@ export async function run(): Promise<void> {
   const checks: string[] = [];
   const root = process.env.MOBILEFLOW_BUILDER_EVIDENCE!;
   assert.ok(root, 'Set MOBILEFLOW_BUILDER_EVIDENCE to the isolated fixture evidence directory');
-  const extension = vscode.extensions.getExtension('mobileflow-local.mobileflow'); assert.ok(extension);
+  const extension = vscode.extensions.getExtension(extensionId); assert.ok(extension);
   const config = vscode.workspace.getConfiguration('mobileflow');
   assert.equal(config.get('ios.enabled'), true); assert.equal(vscode.workspace.isTrusted, true);
   await extension.activate(); assert.ok(extension.isActive); checks.push('Real VS Code extension activates with configured iOS discovery enabled in its isolated trusted profile');

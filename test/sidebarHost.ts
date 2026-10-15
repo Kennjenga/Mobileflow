@@ -1,3 +1,4 @@
+import { extensionId } from './extensionIdentity';
 import * as vscode from 'vscode';
 import assert from 'node:assert/strict';
 import { writeFile } from 'node:fs/promises';
@@ -10,7 +11,7 @@ import { ProcessRunner } from '../src/utils/processRunner';
 
 /** The original brief's Phase 3 acceptance checks, using a real editor host. */
 export async function run(): Promise<void> {
-  const extension = vscode.extensions.getExtension('mobileflow-local.mobileflow');
+  const extension = vscode.extensions.getExtension(extensionId);
   assert.ok(extension); await extension.activate();
   const root = process.env.MOBILEFLOW_HARDWARE_ROOT || extension.extensionPath;
   const result: { passed: boolean; checks: string[]; checked: string; error?: string } = { passed: false, checks: [], checked: new Date().toISOString() };
@@ -35,7 +36,7 @@ export async function run(): Promise<void> {
     assert.ok(String(item.description).includes(device.serial));
     assert.ok(String(item.tooltip).includes('Platform: android'));
     assert.ok(String(item.tooltip).includes('Status: online'));
-    assert.equal(item.contextValue,'mobileflow.onlineDevice');
+    assert.equal(item.contextValue,device.type === 'emulator' ? 'mobileflow.onlineEmulator' : 'mobileflow.onlineDevice');
     assert.equal(item.command?.command,'mobileflow.selectDevice');
     assert.equal((item.iconPath as vscode.ThemeIcon).id,'check');
     result.checks.push('Packaged tree provider builds native device rows with serial, platform, status, context actions, and active check mark');

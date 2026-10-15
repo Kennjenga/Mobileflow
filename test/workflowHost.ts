@@ -1,3 +1,4 @@
+import { extensionId } from './extensionIdentity';
 import * as vscode from 'vscode';
 import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
@@ -16,7 +17,7 @@ export async function run(context: vscode.ExtensionContext): Promise<void> {
   let stageId = 0;
   const stage = async (action: string, extra = {}) => { await writeFile(join(directory, 'native-dialog-stage.json'), JSON.stringify({ id: ++stageId, action, ...extra })); };
   try {
-    const extension = vscode.extensions.getExtension('mobileflow-local.mobileflow');
+    const extension = vscode.extensions.getExtension(extensionId);
     assert.ok(extension); await extension.activate(); report.runtime = extension.extensionPath;
     const manifest = extension.packageJSON;
     assert.equal(manifest.version, '0.2.0');

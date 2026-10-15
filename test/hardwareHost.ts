@@ -1,3 +1,4 @@
+import { extensionId } from './extensionIdentity';
 import * as vscode from 'vscode';
 import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -11,7 +12,7 @@ import { DeviceTreeProvider } from '../src/views/DeviceTreeProvider';
 
 export async function run(): Promise<void> {
   const started = new Date().toISOString();
-  const extension = vscode.extensions.getExtension('mobileflow-local.mobileflow');
+  const extension = vscode.extensions.getExtension(extensionId);
   assert.ok(extension); await extension.activate();
   const projectRoot = process.env.MOBILEFLOW_HARDWARE_ROOT || extension.extensionPath;
   const checks: string[] = [];
@@ -34,7 +35,7 @@ export async function run(): Promise<void> {
       assert.match(String(item.description), /Active/);
       assert.ok(String(item.description).includes(device.serial));
       assert.ok(String(item.tooltip).includes(device.type));
-      assert.equal(item.contextValue, 'mobileflow.onlineDevice');
+      assert.equal(item.contextValue, device.type === 'emulator' ? 'mobileflow.onlineEmulator' : 'mobileflow.onlineDevice');
       assert.equal(item.command?.command, 'mobileflow.selectDevice');
       await vscode.commands.executeCommand('mobileflow.selectDevice', device);
       await vscode.commands.executeCommand('mobileflow.startLogcat', device);

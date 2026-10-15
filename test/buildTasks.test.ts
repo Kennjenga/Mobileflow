@@ -1,0 +1,192 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import Module from 'node:module';
+import { mkdirSync, writeFileSync, chmodSync } from 'node:fs';
+import { mkdtemp, mkdir, writeFile, chmod, rm, readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import type { BuildPlan } from '../src/build/projectBuild';
+import { CommandCancelled } from '../src/utils/processRunner';
+const processListeners = new Set<(event: any) => void>(), endListeners = new Set<(event: any) => void>();
+let executions: any[] = [], terminateCount = 0, executeError = false;
+class Execution { constructor(public command: unknown, public args: unknown, public options: unknown) {} }
+class Task { group: unknown; presentationOptions: unknown; constructor(public definition: any, public scope: unknown, public name: string, public source: string, public execution: unknown) {} }
+let selectedFolders: string[] | undefined;
+let projectPicker: ((items: any[]) => any) | undefined;
+let lastOpenOptions: any;
+let configuredSdk: string | undefined;
+let selectedFolder = '', approval: string | undefined, afterApproval: (() => void) | undefined;
+let autoExit: number | null = null;
+let approvals: (string | undefined)[] = [];
+let beforeTaskExit: ((task: Task) => void) | undefined;
+const errors: string[] = [], notices: string[] = [];
+const invoked: {command: string; args: unknown[]}[] = [];
+class Emitter { event = () => ({dispose(){}}); fire() {} dispose() {} }
+const vscode = {
+  TreeItemCollapsibleState: { Expanded: 2, None: 0 }, EventEmitter: Emitter, TreeItem: class { description?: string; iconPath: unknown; command: unknown; tooltip: unknown; constructor(public label: string) {} }, ThemeIcon: class { constructor(public id: string) {} },
+  env: {remoteName: undefined as string | undefined}, workspace: {isTrusted:true,workspaceFolders:[],getConfiguration:()=>({get:()=>configuredSdk})},
+  Uri: {file:(fsPath:string)=>({scheme:'file',fsPath})}, commands: {executeCommand:async(command: string, ...args: unknown[])=>{invoked.push({command,args});}},
+  window: {
+    showOpenDialog: async(options: any) => {lastOpenOptions=options;return selectedFolders ? selectedFolders.map(fsPath=>({scheme:'file',fsPath})) : selectedFolder ? [{scheme:'file',fsPath:selectedFolder}] : undefined;},
+    showQuickPick: async(items: any[])=>projectPicker ? projectPicker(items) : items[0],
+    showWarningMessage: async (_message: string, options: {detail:string})=>{assert.ok(options.detail.includes(selectedFolder)); afterApproval?.();return approvals.length ? approvals.shift() : approval;},
+    showInformationMessage:async(message:string)=>{notices.push(message);return undefined;},
+    showErrorMessage:async(message:string)=>{errors.push(message);return undefined;}
+  },
+  ProcessExecution: Execution, ShellExecution: Execution, Task, ShellQuoting: { Strong: 1 }, TaskScope: { Global: 1 }, TaskGroup: { Build: 1 }, TaskRevealKind: { Always: 1 }, TaskPanelKind: { Dedicated: 1 },
+  tasks: {
+    onDidEndTaskProcess: (listener: (event: any) => void) => { processListeners.add(listener); return { dispose: () => processListeners.delete(listener) }; },
+    onDidEndTask: (listener: (event: any) => void) => { endListeners.add(listener); return { dispose: () => endListeners.delete(listener) }; },
+    executeTask: async (task: Task) => {
+      if (executeError) throw Error('Task could not start');
+      const execution = { task, terminate() { terminateCount++; for (const listener of endListeners) listener({ execution }); } };
+      executions.push(execution); if(autoExit !== null) {const exit=autoExit;setImmediate(()=>{beforeTaskExit?.(task);finish(execution,exit);});} return execution;
+    }
+  }
+};
+const loader = Module as unknown as { _load: (id: string, ...args: unknown[]) => unknown }, original = loader._load;
+loader._load = (id, ...args) => id === 'vscode' ? vscode : original.call(Module, id, ...args);
+const { BuildTaskRunner } = require('../src/build/BuildTaskRunner') as typeof import('../src/build/BuildTaskRunner'); loader._load = original;
+loader._load = (id, ...args) => id === 'vscode' ? vscode : original.call(Module, id, ...args);
+const { ProjectBuildController } = require('../src/build/ProjectBuildController') as typeof import('../src/build/ProjectBuildController'); loader._load = original;
+function allRows(controller: InstanceType<typeof ProjectBuildController>) { return controller.getChildren(undefined).flatMap(parent=>[parent,...controller.getChildren(parent)]); }
+const plan: BuildPlan = { root: '/tmp/app with spaces', directory: '/tmp/app with spaces/android', kind: 'Native Android', command: '/tmp/app with spaces/android/gradlew', args: ['assembleDebug'], shell: false };
+const finish = (execution: any, exitCode: number | undefined) => { for (const listener of processListeners) listener({ execution, exitCode }); };
+
+test('build tasks pass paths as data, wait for their own exit code and remove listeners', async () => {
+  const runner = new BuildTaskRunner(); const result = runner.run(plan); await Promise.resolve(); const execution = executions.at(-1);
+  assert.equal(execution.task.execution.command, plan.command); assert.equal(execution.task.execution.options.cwd, plan.directory);
+  assert.deepEqual(execution.task.execution.args, ['assembleDebug']);
+  finish({ task: { definition: { runId: 'unrelated' } } }, 8);
+  finish(execution, 0); await result;
+  assert.equal(processListeners.size, 0); assert.equal(endListeners.size, 0); runner.dispose();
+});
+test('failed, unknown and startup-failed task results cannot become successful builds', async () => {
+  const runner = new BuildTaskRunner();
+  for (const exit of [1, undefined]) { const result = runner.run(plan); await Promise.resolve(); finish(executions.at(-1), exit); await assert.rejects(result, /failed|confirmed exit code/); }
+  executeError = true; try { await assert.rejects(runner.run(plan), /could not start/); } finally { executeError = false; runner.dispose(); }
+  assert.equal(processListeners.size, 0); assert.equal(endListeners.size, 0);
+});
+test('cancellation, duplicate runs and disposal affect only the owned build task', async () => {
+  const runner = new BuildTaskRunner(); const before = terminateCount; const result = runner.run(plan); await Promise.resolve();
+  await assert.rejects(runner.run(plan), /already running/); runner.cancel(); await assert.rejects(result, CommandCancelled); assert.equal(terminateCount, before + 1);
+  const retry = runner.run(plan); await Promise.resolve(); runner.dispose(); await assert.rejects(retry, CommandCancelled);
+  await assert.rejects(runner.run(plan), /stopped/); assert.equal(processListeners.size, 0);
+});
+test('Windows batch tasks use structured arguments and never interpolate a project path into shell text', async () => {
+  const runner = new BuildTaskRunner(); const result = runner.run({ ...plan, command: '.\\gradlew.bat', shell: true }); await Promise.resolve();
+  const execution = executions.at(-1); assert.deepEqual(execution.task.execution.command, { value: '.\\gradlew.bat', quoting: 1 }); assert.equal(execution.task.execution.options.cwd, plan.directory);
+  assert.deepEqual(execution.task.execution.args, [{value:'assembleDebug',quoting:1}]); finish(execution, 0); await result; runner.dispose();
+});
+
+test('project build UI enforces local trust, exact-folder approval and confirmed exit status', async () => {
+  const root = await mkdtemp(join(tmpdir(),'MobileFlow reviewed app-'));
+  await mkdir(join(root,'app/build/outputs/apk/debug'),{recursive:true});
+  await writeFile(join(root,'settings.gradle'),'');await writeFile(join(root,'gradlew'),'#!/bin/sh\nexit 0');await chmod(join(root,'gradlew'),0o755);
+  await writeFile(join(root,'gradlew.bat'),'@exit /b 0');await writeFile(join(root,'app/build.gradle'),'plugins { id "com.android.application" }');
+  await writeFile(join(root,'app/build/outputs/apk/debug/app-debug.apk'),'fixture, not a real APK');
+  const lines:string[]=[];const controller=new ProjectBuildController({appendLine:(line:string)=>lines.push(line),show(){}} as any);
+  const before=executions.length;
+  selectedFolder=root;
+  try {
+    vscode.workspace.isTrusted=false;await controller.build();assert.equal(executions.length,before);assert.match(errors.at(-1)!,/Trust the workspace/);
+    vscode.workspace.isTrusted=true;vscode.env.remoteName='ssh-remote';await controller.build();assert.match(errors.at(-1)!,/local desktop/);assert.equal(executions.length,before);
+    vscode.env.remoteName=undefined;approval=undefined;await controller.build();assert.equal(executions.length,before);
+    approval='Build APK';afterApproval=()=>controller.cancel();await controller.build();assert.equal(executions.length,before);
+    afterApproval=()=>{vscode.workspace.isTrusted=false;};await controller.build();assert.equal(executions.length,before);
+    afterApproval=undefined;vscode.workspace.isTrusted=true;autoExit=0;await controller.build();
+    assert.equal(executions.length,before+1);assert.ok(allRows(controller).some(row=>row.label==='Build succeeded'));assert.ok(allRows(controller).some(row=>row.label==='app-debug.apk'));
+    autoExit=1;await controller.build();assert.ok(allRows(controller).some(row=>row.label==='Build failed'));assert.ok(!allRows(controller).some(row=>row.label==='app-debug.apk'));
+    assert.ok(lines.some(line=>line.includes('Working folder: '+root)));
+  } finally {controller.dispose();autoExit=null;approval=undefined;afterApproval=undefined;selectedFolder='';vscode.workspace.isTrusted=true;vscode.env.remoteName=undefined;await rm(root,{recursive:true,force:true});}
+});
+
+async function expoFixture(){
+  const root=await mkdtemp(join(tmpdir(),'MobileFlow Expo app with spaces-'));
+  const put=async(file:string,content:string)=>{await mkdir(join(root,file,'..'),{recursive:true});await writeFile(join(root,file),content);};
+  await put('package.json','{"dependencies":{"expo":"fixture","react-native":"fixture"}}');await put('node_modules/react-native/package.json','{}');await put('node_modules/expo/package.json','{"bin":{"expo":"bin/cli"}}');await put('node_modules/expo/bin/cli','fixture');
+  const controller=new ProjectBuildController({appendLine(){},show(){}} as any);selectedFolder=root;approval=undefined;autoExit=0;
+  return {root,controller,generate:()=>{mkdirSync(join(root,'android/app'),{recursive:true});writeFileSync(join(root,'android/settings.gradle'),'rootProject.name="Fixture"');writeFileSync(join(root,'android/app/build.gradle'),'plugins { id "com.android.application" }');writeFileSync(join(root,'android/gradlew'),'#!/bin/sh\nexit 0');chmodSync(join(root,'android/gradlew'),0o755);writeFileSync(join(root,'android/gradlew.bat'),'@exit /b 0');},dispose:async()=>{controller.dispose();selectedFolder='';approval=undefined;approvals=[];beforeTaskExit=undefined;afterApproval=undefined;autoExit=null;vscode.workspace.isTrusted=true;await rm(root,{recursive:true,force:true});}};
+}
+test('Expo setup and APK build require separate approvals; declining build preserves generated native files',async()=>{
+  const f=await expoFixture(),count=executions.length;try{
+    await f.controller.select();assert.ok(allRows(f.controller).some(row=>row.label==='Android setup required'));
+    await f.controller.build();assert.equal(executions.length,count);
+    beforeTaskExit=task=>{if((task.execution as Execution).args instanceof Array&&((task.execution as Execution).args as string[]).includes('prebuild'))f.generate();};
+    approvals=['Generate Android project',undefined];await f.controller.build();assert.equal(executions.length,count+1);assert.equal(executions.at(-1).task.name,'Expo: prepare Android project');
+    assert.ok(allRows(f.controller).some(row=>row.label==='Android project ready'));
+    approval='Build APK';await f.controller.build();assert.equal(executions.length,count+2);assert.ok((executions.at(-1).task.execution.args as string[]).includes('assembleDebug'));
+  }finally{await f.dispose();}
+});
+test('Expo generation cancellation, trust loss and a newly created native directory prevent task execution',async()=>{
+  const f=await expoFixture(),count=executions.length;try{
+    approval='Generate Android project';afterApproval=()=>f.controller.cancel();await f.controller.build();assert.equal(executions.length,count);
+    afterApproval=()=>{vscode.workspace.isTrusted=false;};await f.controller.build();assert.equal(executions.length,count);vscode.workspace.isTrusted=true;
+    afterApproval=()=>{mkdirSync(join(f.root,'android'));};await f.controller.build();assert.equal(executions.length,count);assert.match(errors.at(-1)!,/existing android\/ folder/);
+  }finally{await f.dispose();}
+});
+test('failed Expo setup or incomplete generated output cannot continue to APK building',async()=>{
+  const f=await expoFixture(),count=executions.length;try{
+    approval='Generate Android project';autoExit=7;await f.controller.build();assert.equal(executions.length,count+1);assert.match(errors.at(-1)!,/Expo Android setup failed/);
+    autoExit=0;await f.controller.build();assert.equal(executions.length,count+2);assert.match(errors.at(-1)!,/without producing a complete Android/);
+    assert.ok(!allRows(f.controller).some(row=>row.label==='Build succeeded'));
+  }finally{await f.dispose();}
+});
+
+test('selecting another project or output folder for installation does not require build markers',async()=>{
+  const root=await mkdtemp(join(tmpdir(),'MobileFlow prebuilt APK output '));await writeFile(join(root,'another-app.apk'),'synthetic prebuilt APK');
+  const controller=new ProjectBuildController({appendLine(){},show(){}} as any);const before=errors.length,count=executions.length;selectedFolder=root;
+  try{
+    await controller.select();const rows=allRows(controller);assert.equal(errors.length,before);assert.equal(executions.length,count);
+    assert.ok(rows.some(row=>row.label==='Ready to find and install existing APKs'));
+    assert.ok(!rows.some(row=>row.command?.command==='mobileflow.buildProject'));
+    assert.ok(rows.some(row=>row.label==='Building requires an app project root'));
+    const install=rows.find(row=>row.label==='Install APK from this folder…')!;
+    assert.equal(install.command?.command,'mobileflow.installApkFromFolder');assert.deepEqual(install.command?.arguments,[{scheme:'file',fsPath:root}]);
+    const another=rows.find(row=>row.label==='Install APK from another folder…')!;assert.equal(another.command?.command,'mobileflow.installApkFromFolder');assert.deepEqual(another.command?.arguments,[]);
+    // Choosing a folder with an unrelated/malformed manifest must not block prebuilt installation either.
+    await writeFile(join(root,'package.json'),'{');await controller.select();assert.equal(errors.length,before);assert.ok(allRows(controller).some(row=>row.label==='Install APK from this folder…'));
+  }finally{controller.dispose();selectedFolder='';await rm(root,{recursive:true,force:true});}
+});
+
+test('project view adds several folders, deduplicates them, persists them and removes only list entries',async()=>{
+  const root=await mkdtemp(join(tmpdir(),'MobileFlow multiple projects ')),a=join(root,'first','app'),b=join(root,'second','app'),c=join(root,'later');
+  for(const folder of [a,b,c]){await mkdir(folder,{recursive:true});await writeFile(join(folder,'existing.apk'),'preserve APK bytes');}
+  let saved:string[]=[];const store={get:()=>saved,set:async(folders:string[])=>{saved=[...folders];}};
+  const output={appendLine(){},show(){}};const controller=new ProjectBuildController(output as any,store);let restored:InstanceType<typeof ProjectBuildController>|undefined;
+  try{
+    selectedFolders=[a,b,a];await controller.select();assert.equal(lastOpenOptions.canSelectMany,true);let parents=controller.getChildren(undefined);assert.equal(parents.length,2);assert.deepEqual(saved,[a,b]);
+    assert.notEqual(controller.getTreeItem(parents[0]).id,controller.getTreeItem(parents[1]).id);
+    for(const parent of parents){const install=controller.getChildren(parent).find(row=>row.label==='Install APK from this folder…')!;assert.deepEqual(install.command?.arguments,[{scheme:'file',fsPath:parent.folder}]);}
+    selectedFolders=[c];await controller.select();assert.equal(controller.getChildren(undefined).length,3);assert.deepEqual(saved,[a,b,c]);
+    restored=new ProjectBuildController(output as any,store);await restored.restore();assert.equal(restored.getChildren(undefined).length,3);
+    const first=restored.getChildren(undefined).find(row=>row.folder===a)!;await restored.remove(first);assert.deepEqual(saved,[b,c]);assert.equal(await readFile(join(a,'existing.apk'),'utf8'),'preserve APK bytes');
+  }finally{controller.dispose();restored?.dispose();selectedFolders=undefined;await rm(root,{recursive:true,force:true});}
+});
+test('missing saved project folders stay visible and are never built or silently removed',async()=>{
+  const root=await mkdtemp(join(tmpdir(),'MobileFlow unavailable project ')),missing=join(root,'moved-app');let saved=[missing];
+  const controller=new ProjectBuildController({appendLine(){},show(){}} as any,{get:()=>saved,set:async(value:string[])=>{saved=value;}});
+  try{await controller.restore();const parents=controller.getChildren(undefined);assert.equal(parents.length,1);assert.match(parents[0].description!,/Folder unavailable/);const children=controller.getChildren(parents[0]);assert.ok(!children.some(row=>row.command?.command==='mobileflow.buildProject'));assert.ok(!children.some(row=>row.label==='Install APK from this folder…'));assert.deepEqual(saved,[missing]);}
+  finally{controller.dispose();await rm(root,{recursive:true,force:true});}
+});
+test('build actions target the clicked project and retain outputs separately for several apps',async()=>{
+  const root=await mkdtemp(join(tmpdir(),'MobileFlow scoped builds ')),folders=[join(root,'app A'),join(root,'app B')];
+  for(const folder of folders){await mkdir(join(folder,'app/build/outputs/apk/debug'),{recursive:true});await writeFile(join(folder,'settings.gradle'),'');await writeFile(join(folder,'app/build.gradle'),'plugins { id "com.android.application" }');await writeFile(join(folder,'gradlew'),'#!/bin/sh\nexit 0');await chmod(join(folder,'gradlew'),0o755);await writeFile(join(folder,'gradlew.bat'),'@exit /b 0');await writeFile(join(folder,'app/build/outputs/apk/debug/app-debug.apk'),'synthetic APK');}
+  const controller=new ProjectBuildController({appendLine(){},show(){}} as any);const before=executions.length;
+  try{
+    selectedFolders=folders;await controller.select();approval='Build APK';autoExit=0;selectedFolder=folders[1];afterApproval=()=>{selectedFolder=folders[0];};
+    await controller.build(vscode.Uri.file(folders[1]) as any);assert.equal(executions.length,before+1);assert.equal(executions.at(-1).task.execution.options.cwd,folders[1]);
+    let parents=controller.getChildren(undefined);assert.ok(!controller.getChildren(parents[0]).some(row=>row.label==='app-debug.apk'));assert.ok(controller.getChildren(parents[1]).some(row=>row.label==='app-debug.apk'));
+    afterApproval=undefined;selectedFolder=folders[0];await controller.build(vscode.Uri.file(folders[0]) as any);parents=controller.getChildren(undefined);assert.ok(parents.every(parent=>controller.getChildren(parent).some(row=>row.label==='app-debug.apk')));
+    const count=executions.length;projectPicker=()=>undefined;await controller.build();assert.equal(executions.length,count);
+    projectPicker=items=>items.find(item=>item.description===folders[1]);selectedFolder=folders[1];await controller.build();assert.equal(executions.at(-1).task.execution.options.cwd,folders[1]);
+  }finally{controller.dispose();selectedFolders=undefined;selectedFolder='';approval=undefined;autoExit=null;afterApproval=undefined;projectPicker=undefined;await rm(root,{recursive:true,force:true});}
+});
+
+test('build controller passes the configured SDK to the selected task without setting global environment',async()=>{
+  const root=await mkdtemp(join(tmpdir(),'MobileFlow SDK handoff '));await mkdir(join(root,'app'),{recursive:true});
+  await writeFile(join(root,'settings.gradle'),'');await writeFile(join(root,'app/build.gradle'),'plugins { id "com.android.application" }');await writeFile(join(root,'gradlew'),'#!/bin/sh\nexit 0');await chmod(join(root,'gradlew'),0o755);await writeFile(join(root,'gradlew.bat'),'@exit /b 0');await mkdir(join(root,'Android SDK'));
+  const controller=new ProjectBuildController({appendLine(){},show(){}} as any),priorHome=process.env.ANDROID_HOME,priorRoot=process.env.ANDROID_SDK_ROOT;
+  try{selectedFolder=root;approval='Build APK';autoExit=0;configuredSdk=join(root,'Android SDK');await controller.build();assert.deepEqual(executions.at(-1).task.execution.options.env,{ANDROID_HOME:configuredSdk,ANDROID_SDK_ROOT:configuredSdk});assert.equal(process.env.ANDROID_HOME,priorHome);assert.equal(process.env.ANDROID_SDK_ROOT,priorRoot);}
+  finally{controller.dispose();configuredSdk=undefined;selectedFolder='';approval=undefined;autoExit=null;await rm(root,{recursive:true,force:true});}
+});

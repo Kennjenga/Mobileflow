@@ -55,6 +55,10 @@ export class AdbClient {
     if (!/^Success\s*$/m.test(output)) throw new Error(`APK installation failed: ${output.trim()}`);
     return output;
   }
+  async stopEmulator(serial: string, signal?: AbortSignal): Promise<void> {
+    if (!/^emulator-[0-9]+$/.test(serial)) throw new Error('Stop Emulator requires an Android emulator serial.');
+    await this.run(deviceArgs(serial, ['emu', 'kill']), { signal, timeoutMs: 10_000 });
+  }
   async clearData(serial: string, packageId: string, signal?: AbortSignal): Promise<string> {
     if (!validPackageId(packageId)) throw new Error('Invalid Android package identifier.');
     const result = await this.run(deviceArgs(serial, ['shell', 'pm', 'clear', packageId]), { signal });

@@ -1,46 +1,102 @@
 # MobileFlow
 
-Android device automation and visual workflows inside VS Code, with experimental iOS discovery and workflow planning.
+Android project builds, device automation and visual workflows inside VS Code, with experimental iOS planning.
 
-**Current source: `0.4.0-preview.1`.** The preserved v0.3 package is the Android baseline. iOS execution is disabled. Full release sign-off remains pending; this is a supervised local development preview.
+**Development preview — version `0.4.0`, publisher `jenga`.** These metadata values are owner-approved for the pre-release candidate. Marketplace publisher ownership remains unverified. This is not a stable release or a published Marketplace listing.
 
-Repository: [Kennjenga/Mobileflow](https://github.com/Kennjenga/Mobileflow). Public access was not confirmed during preparation; authenticate if it is private.
+## What MobileFlow does
 
-## Web interface and knowledge base
+- Detect Flutter, Expo, React Native and native Android projects and build Android debug APKs after reviewing the exact folder and command.
+- Discover and explicitly select Android devices and running emulators.
+- Capture screenshots, install local APKs, stream Logcat and launch existing Android emulators.
+- Create sequential workflows for installation, app launch/stop, metadata, screenshots and bounded logs.
+- Create, validate, reorder, save, duplicate, import and export workflows in a visual editor.
+- Require exact-target confirmation, retain run artifacts and cancel remaining work without switching devices.
+- Edit and save iOS plans. iOS execution, building, signing and deployment are unavailable in MobileFlow.
 
-```sh
-npm run website:serve
-```
+Android actions use ADB and an installed APK, independently of the app's framework. This does not qualify Flutter, React Native or general Xcode projects for iOS builds. External xtool can build supported SwiftPM iOS projects with a separately prepared Swift toolchain and Apple SDK.
 
-Open **http://127.0.0.1:4173** for the landing page, 15 searchable guides and a release-progress dashboard. Start with the [UI walkthrough](http://127.0.0.1:4173/#docs/ui-guide) for the VS Code sidebar, workflow builder and external xtool build path. The website has no device bridge. Its reviewed release snapshot is separate from browser-local planning notes. Export/import notes to transfer them; they do not change verified gates or automatically sync with GitHub or VS Code.
+## Requirements and installation
 
-See [website/README.md](website/README.md) for operation and content maintenance. The site uses local assets, supports GitHub Pages repository subpaths and needs no framework installation.
+Use desktop VS Code **1.95 or newer**. Android requires SDK Platform-Tools (ADB). Emulator launching also needs the Android Emulator tool and an AVD created in Android Studio. Some Windows phones need a manufacturer driver. Tools and APKs must be available on the machine running the VS Code UI, including when the project workspace is remote.
 
-## What it handles
+To install a local preview, open **Extensions → … → Install from VSIX…**, choose an existing MobileFlow VSIX and reload if requested. Existing baselines are not committed. A source clone needs a new development package; see Development below. Choose a trusted Android device, enable USB debugging, and authorize your computer before using Android actions. MobileFlow does not pair devices automatically.
 
-- Android discovery and explicit selection, screenshots, local APK installation, separately confirmed application-data clearing, Logcat and emulator launching.
-- Sequential Install & Launch, Restart & Inspect and Debug Snapshot workflows.
-- Visual builder with approved steps, forms, validation, reorder, templates, persistence, duplication and validated JSON transfer.
-- Fixed serial targeting, native confirmation, progress, scoped cancellation and retained artifacts.
-- Optional xtool 1.21.0 read-only iPhone discovery and iOS plans. Trust verification, signing, installation, launch, screenshots, logging and iOS execution are unavailable.
+## Local installation and a missing sidebar
 
-The Android device layer works independently of project framework: Flutter, React Native, Expo Android and native Android projects can use the same installed APK/device tooling. This does not promise iOS build compatibility.
-
-## Install and first run
-
-Use VS Code **1.95 or newer**. In Extensions, open the **…** menu, select **Install from VSIX…** and choose an existing MobileFlow package. Reload if prompted. VSIX baselines remain local and excluded from Git. A new clone contains source; create a distinct development package as described below.
+Local VSIX installation works without a Marketplace publisher account. From a prepared source checkout, run:
 
 ```sh
-code --install-extension ./mobileflow-0.4.0-preview.1.vsix
+npm run install:local
 ```
 
-Install Android SDK Platform-Tools. Emulator launching additionally needs the Android Emulator tool and an AVD created in Android Studio. For a physical phone, enable USB debugging, connect USB and authorize your trusted computer. Some Windows devices require a manufacturer driver. MobileFlow does not pair automatically.
+This creates a fresh, uniquely named preview VSIX, force-reinstalls the same `jenga.mobileflow` version through the official VS Code CLI, and verifies the selected profile reports the installed version. Existing VSIX files and workflow data are preserved. It does not publish or change the source version. The source checkout needs the development dependencies described below. You can also run **Tasks: Run Task → Install MobileFlow locally**.
 
-Open MobileFlow in the Activity Bar, refresh and select an online Android target. Run Debug Snapshot to capture metadata, a screenshot and recent logs without restarting an app. Review the native confirmation's target and steps. Inspect artifacts in MobileFlow Output.
+For another profile, use `npm run install:local -- --profile "My profile"`. Optional `--user-data-dir`, `--extensions-dir` and `--code-path` arguments target a specific desktop installation. Quoted arguments support folders with spaces. The CLI must be on PATH, or supplied explicitly. Windows uses the official VS Code CLI entry point without executing interpolated shell commands.
 
-## Android configuration
+After installation, reload VS Code. Open the Command Palette and run **MobileFlow: Show Sidebar**. If the Activity Bar icon is missing, right-click the Activity Bar and check **MobileFlow** to pin it again, or use **View → Open View…** and search for MobileFlow. A hidden/unpinned icon does not mean installation failed.
 
-Resolution order: explicit executable setting, configured SDK root, ANDROID_HOME, ANDROID_SDK_ROOT, default Windows SDK location, then PATH. Invalid explicit settings fail instead of silently falling back. Example:
+Keep only one MobileFlow identity enabled. In Extensions, search `@id:mobileflow-local.mobileflow`, select **Disable**, leave `jenga.mobileflow` enabled and reload. Having both enabled causes duplicate commands/views and can fail activation. Disabling preserves the legacy installation and its stored workflows. Export/import workflows explicitly when moving between the two identities. The installer reports the legacy copy; it does not uninstall extensions or change profile databases.
+
+## UI walkthrough
+
+1. Open **MobileFlow** in the VS Code Activity Bar. The sidebar contains **Build Projects**, **Devices**, **Available Emulators** and **Workflows**. You can also open the Command Palette and search for **MobileFlow**.
+2. Click **Refresh Devices**, check the device identity and select an online Android row. Confirm the **Active** marker. Offline, unauthorized and unknown rows cannot receive actions.
+3. Start with **Debug Snapshot** under Workflows. Review the exact target and steps in the native confirmation. This reads device metadata, captures a screenshot and collects recent logs without restarting an app.
+4. Open **View → Output** and select **MobileFlow** for run summaries and artifact locations. Streaming logs appear in **MobileFlow Logcat**. Screenshots and logs may contain private information.
+5. Run **MobileFlow: New Visual Workflow** or click the Workflows add button. Choose Android, enter a name and choose a template, or add actions from the **Step library**. The sequence runs from top to bottom. Select a step to edit its settings; use **Browse APK** for a local APK and supply package IDs for launch/stop steps. Reorder, resolve validation messages and click **Save**.
+6. Use **Review & run** in the builder, review the native confirmation and inspect the Execution area. **Cancel run** stops remaining work but cannot undo device-side changes already applied.
+7. Expand **Workflow ID & file options** for **Duplicate**, **Import JSON** and **Export JSON** to reuse definitions. Opening, importing and saving never executes a workflow. Export refuses existing destinations.
+8. Choose **iOS (planning only)** in a new draft for an **iOS Device Identity** plan. It can be saved and exported; it cannot run.
+
+To close a running Android emulator, hover over its row in **Devices** and click **Stop Emulator**, or use its context menu. Confirm the name and serial. MobileFlow waits for it to disappear before reporting success. Finish or cancel any active MobileFlow operation on that emulator first. The Command Palette’s **MobileFlow: Stop Emulator** also lets you choose a running emulator. Shutdown closes the virtual device; unsaved app work may be lost. It does not wipe the AVD.
+
+Individual Android commands are available from an online device's context menu and the Command Palette. **Clear Application Data** erases the named app's data, requires a separate destructive-action confirmation, and is excluded from workflows.
+
+## Build an Android app from a folder
+
+In **MobileFlow → Build Projects**, click **Add folders…** in the header (or run **MobileFlow: Add Project Folders**). Select multiple app or APK folders in one picker, or add more later. Each folder appears as an expandable entry with its own **Build debug APK**, **Install APK from this folder…**, Expo setup when required, run status and discovered outputs. Adding a folder does not build, generate native files or install anything.
+
+Folders are deduplicated and the list is saved locally in the current VS Code profile (up to 50 entries). **Remove from list** only removes the bookmark; it never deletes project files. A moved or missing saved folder remains marked unavailable. Build and prepare actions on an entry use that exact folder. The Command Palette asks which project to use when several are listed; builds run one at a time with their existing confirmations. APK-only folders offer installation without build-project detection.
+
+Use the build action under the intended app, review the framework, working folder and command, then confirm **Build APK**. **MobileFlow: Build Android Debug APK** also remains available in the Command Palette. Folders can be anywhere on the local machine; they do not have to be workspace roots.
+
+| Project | Choose this folder | Build command | Prerequisites |
+| --- | --- | --- | --- |
+| Flutter | App root containing `pubspec.yaml` and `android/` | `flutter build apk --debug --no-pub` | Flutter SDK on PATH; run `flutter pub get` first; Android support generated |
+| Expo | App root containing `package.json` with an Expo dependency | Separately confirmed local Expo Android generation when needed, then Gradle `assembleDebug` | Prepared Expo/React Native dependencies, Node on PATH, JDK and Android SDK |
+| React Native | App root containing `package.json` and `android/` | Android Gradle wrapper: `assembleDebug --console=plain --no-daemon` | Project dependencies installed; native Android project generated; compatible JDK and Android SDK |
+| Native Android | Gradle project root, or its parent containing `android/` | Gradle wrapper: `assembleDebug --console=plain --no-daemon` | Gradle wrapper and settings, compatible JDK and Android SDK |
+
+The build runs in a visible VS Code task terminal. Use **Cancel build** in the sidebar, **MobileFlow: Cancel Project Build**, or the task terminal’s terminate action. MobileFlow cancels only its own build task. Build success requires exit code zero; failures and cancellation do not report successful APK creation. Conventional debug APK outputs appear as **Show APK** rows after success. Custom modules/output directories may require locating the APK in the terminal.
+
+When `mobileflow.sdkPath` is set, build tasks receive it as `ANDROID_HOME` and a matching `ANDROID_SDK_ROOT`. The setting is checked before execution and shown in the build confirmation/output. This only changes the task environment; MobileFlow does not write `local.properties` or change the machine’s environment. Project-level SDK configuration can still take precedence.
+
+A build does not need a connected device. To deploy separately, use **Install APK from this folder…** to discover its APKs, or **Install APK** on the intended Android device to choose a file directly. React Native debug apps normally need Metro running when launched; this flow does not start Metro. Custom flavors requiring extra arguments, release signing, iOS builds and remote-window builds are not covered by this first build flow.
+
+A trusted workspace and an explicit folder/command confirmation are required: build scripts execute project and dependency code. Gradle may download its distribution and project/SDK dependencies into the configured environment. MobileFlow does not install global tools, run package-manager installation automatically or clear project/device data. Folder bookmarks persist locally; run statuses and discovered outputs are maintained per entry for the current session. Windows uses the project’s `gradlew.bat`; Linux/macOS require an executable `gradlew`. Building currently requires a local desktop window so filesystem inspection and task execution happen on the same machine. Windows/macOS build execution and full framework toolchains still need qualification; Linux task orchestration is checked with disposable fixtures.
+
+### Expo apps without an Android directory
+
+Expo apps do not necessarily contain native folders. MobileFlow detects the `expo` dependency and marks missing Android files as **Android setup required**, rather than treating the app as an incomplete plain React Native project. Choose **Prepare Expo Android project…** in Build Projects, or **MobileFlow: Prepare Expo Android Project** in the Command Palette. **Prepare Android & build APK…** offers the same setup step before the separately confirmed APK build.
+
+The setup dialog shows the app folder and command. Commit or back up the app before approving: Expo prebuild creates `android/`, can update `package.json`/configuration and executes configuration plugins. It may download its native template. MobileFlow invokes the app’s installed Expo CLI through Node with `prebuild --platform android --no-install`; it does not use `npx` to fetch a missing CLI, install dependencies automatically, pass `--clean`, request iOS generation, or install anything on a device. See [Expo’s prebuild documentation](https://docs.expo.dev/workflow/continuous-native-generation/).
+
+The app must already have its Expo and React Native dependencies installed using its package manager, and a compatible Node runtime on PATH. Review manifest/config changes after generation and prepare any newly required dependencies before building. Complete native output is checked again before Gradle is offered. If an existing `android/` directory is incomplete, MobileFlow refuses generation over it; restore/resolve those files manually to preserve native customizations. Plain React Native projects without an Expo dependency must have their native Android files restored or the correct app root selected.
+
+## Find an existing APK automatically
+
+Use **MobileFlow: Install APK from Folder** in the Command Palette, right-click an online Android device in **Devices**, or right-click a local folder in Explorer. In **Build Projects**, use **Install APK from this folder…** to search the selected app without choosing its root again. The welcome panel offers **Add folders…** and **Install APK from Folder**. Under any listed app, use **Install APK from another folder…** to browse independently. **Choose App or APK Folder** also accepts output folders and unrelated projects with APKs; build markers are only needed when you choose to build.
+
+Choose the app’s project root or its build/output folder. No rebuild is required. MobileFlow searches for non-empty APK files, including Flutter `build/app/outputs/flutter-apk` and Gradle `app/build/outputs/apk` directories. One match is selected automatically. Multiple matches require a choice showing each path, size and modification time, so debug/release, flavor and architecture variants are not chosen silently.
+
+Next, select an online Android target if needed and confirm the exact APK and device. MobileFlow checks the APK has not changed and the confirmed device remains available before using the existing ADB installation flow. Cancelling any picker or confirmation installs nothing. The command does not launch apps, clear app data or alter authorization. Installation can replace an installed app, and APK contents/signing are ultimately checked by Android.
+
+Use a trusted workspace and a local folder accessible to the machine running the extension. Dependency/cache directories, nested symbolic links, intermediate outputs and standard Android test APKs are skipped. Scanning is bounded to 10 nested levels, 20,000 entries and 200 APKs. If a folder cannot be inspected fully, choose a narrower APK output directory. Empty APKs, AAB and APKS bundles are not selected. No matching APK means the app still needs to be built or a different output folder selected.
+
+## Configure Android tools
+
+In VS Code Settings, search **MobileFlow**. Resolution checks explicit executable settings, the configured SDK root, `ANDROID_HOME`, `ANDROID_SDK_ROOT`, the default Windows SDK location and PATH. Invalid explicit settings fail instead of silently falling back.
 
 ```json
 {
@@ -50,61 +106,55 @@ Resolution order: explicit executable setting, configured SDK root, ANDROID_HOME
 }
 ```
 
-Replace the path for your machine. Settings are machine-scoped. Tooling runs on the VS Code UI host, including remote workspaces; APKs must be local to that host.
+Replace example paths with absolute paths for your machine; Linux and macOS paths are supported. Settings are machine-scoped. APKs must be local to the VS Code UI host.
 
-## Visual workflows
+## Recovery and safety boundaries
 
-Run **MobileFlow: New Visual Workflow**. Choose Android, start with a template or add approved steps: install, launch, stop, metadata, screenshot and logs. Configure forms, reorder and save. Open saved items with Open Workflow Builder; Duplicate creates a fresh ID. Run requires exact-target confirmation.
+A workflow holds one explicit target and executes approved steps sequentially. Failure, cancellation or confirmed disconnect stops remaining steps. There is no automatic retry, resume, rollback, arbitrary shell/JavaScript step or device switching. Cancellation cannot undo an APK installation or other device work already applied.
 
-Import validates a draft without running it. Export refuses existing destinations. Android definitions remain version 1; iOS planning uses version 2 with platform ios and separate storage. A saved platform cannot change. Opening a plan, template or draft never executes it.
+Reconnected Android devices require explicit reselection. Streaming Logcat requires an explicit restart after reconnect. Physical USB recovery, authorization loss during a run, and the native Cancel click during a real APK installation still require hardware qualification.
 
-Failure, cancellation or confirmed disconnect stops remaining steps. No automatic retry, resume, rollback, parallel execution, arbitrary shell/JavaScript steps or device switching. Cancellation cannot reverse device work already applied. Data clearing is a separately confirmed command and is excluded from workflows.
+Workflows and drafts use extension-owned VS Code profile storage. Android definitions remain version 1; iOS plans use version 2 in separate storage. A saved platform cannot change. Run artifacts remain in unique `workflow-runs` directories in global storage, including partial output after failure; automatic retention cleanup is not implemented.
 
-Artifacts remain in unique workflow-runs folders in extension global storage. Output shows full locations; there is no automatic retention cleanup. Review screenshots and logs for private information before sharing.
+## iOS limitation: known USB service crash
 
-## iOS preview boundaries
+**Keep live iPhone discovery disabled on the affected Linux host.** Real discovery and unknown-authorization guards passed with isolated xtool 1.21.0, including an installed-extension baseline check. However, usbmuxd 1.1.1 repeatedly aborted with `free(): invalid pointer` after discovery. The crash reproduced with VS Code closed. Its exact cause remains unconfirmed, and installed-provider recovery is blocked.
 
-Discovery is off by default and needs reviewed tooling: xtool 1.21.0, Python 3 and a working usbmuxd socket. Windows also requires a dedicated WSL distribution and separately configured USB forwarding. MobileFlow does not install runtimes, forward USB, pair, change trust or contact Apple accounts automatically. Do not blindly start a stock USB daemon on an untrusted phone; pairing preflight behavior needs review.
+Discovery is off by default. It requires reviewed xtool 1.21.0, Python 3 and working usbmuxd; Windows additionally requires a dedicated WSL distribution and separately approved USB forwarding. MobileFlow does not install runtimes, forward USB, change phone trust, pair, configure Apple accounts or start services. Review daemon pairing/preflight behavior before any separately approved live diagnostic. iOS plans remain usable without discovery, but cannot execute.
 
-Real iPhone discovery and identity/authorization-unknown execution guards passed on the tested Windows/WSL setup. USB recovery, real authorization errors and native Linux/macOS remain unverified. Saved iOS plans cannot run. Additional iOS operations require separate assessment and qualification.
+## Verification and limitations
 
-## Verification status
+An earlier Marketplace review recorded **107 passed tests with one Windows-only skip** (108 total), including Marketplace metadata and package-preservation checks. A fresh source copy also passed installation, compilation, tests and audit. Six device-free checks passed for the local review VSIX in an isolated installed VS Code host. These checks do not establish physical recovery or a fix for the daemon crash.
 
-Recorded preview qualification: **101 automated tests, 23 isolated installed-host fixture checks and 6 restart checks**. Historical host checks are separate from current local runs and physical hardware evidence.
+Full native Windows/Linux/macOS qualification, Android hardware recovery and active authorization-loss handling, iPhone authorization-error handling and final release sign-off remain incomplete. Historical reports of 101 preview tests, 23 installed-host checks, 6 restart checks and Windows/WSL discovery are not reconfirmed here because their original raw evidence is missing. Only one original VSIX is available in this checkout; preservation of all six historical packages cannot yet be established.
 
-Remaining gates include Android physical USB recovery, mid-run authorization loss, native Cancel during a real APK install, iPhone USB recovery, real iPhone authorization errors, native Linux/macOS qualification and release-owner sign-off. Initially unauthorized Android rejection and approved physical fixture workflows passed separately.
+The current reviewed hardware snapshot is [the dated Marketplace and hardware assessment](website/progress-20261015-jenga-0.4.0-review.json). It preserves PASS, FAIL, PENDING and BLOCKED separately. Raw device identities, crash reports, profiles and hardware evidence stay excluded from both Git and extension packages.
 
-The reviewed snapshot is [website/progress.json](website/progress.json). Raw evidence, physical identities, private handoffs and machine-specific hardware harnesses remain local and excluded from Git. Do not run destructive hardware procedures without explicit approval.
+## Development and local documentation
 
-## Develop and validate
-
-Use Node.js **22** and npm. All dependencies are local development tools; there are no runtime npm dependencies.
+Use Node.js **22 or newer** with the pinned packaging tool and npm. There are no runtime npm dependencies.
 
 ```sh
 npm ci --ignore-scripts
 npm test
 npm run website:check
 npm run github:check
+npm audit
+npm run marketplace:check
 ```
 
-Open this project in VS Code and press F5, selecting Run MobileFlow. The compile task launches an Extension Development Host. Unit tests need no physical phone.
+The Marketplace check intentionally reports BLOCKED until publisher ownership is verified. The numeric version and manifest publisher are approved. It does not publish anything or verify account ownership itself.
 
-Create a new, unique package filename:
+Press F5 with **Run MobileFlow** to open an Extension Development Host. To build a local review package, use a unique filename:
 
 ```sh
-npm run package -- mobileflow-my-development-build.vsix
+npm run package -- mobileflow-my-new-local-review.vsix
 ```
 
-The script refuses overwrites. No packages were rebuilt for website preparation.
+The script refuses overwrites. For a local pre-release review package, use `npm run package -- UNIQUE-NAME.vsix --pre-release`. This validates numeric versioning but does not establish publisher ownership. `npm run marketplace:package -- UNIQUE-NAME.vsix` additionally enforces submission-readiness metadata/privacy checks. Neither command publishes. Changing from `mobileflow-local.mobileflow` to `jenga.mobileflow` changes the extension identity and its profile storage location. Export saved workflows before switching; automatic storage migration is not implemented.
 
-## GitHub and documentation
+A source checkout also includes a documentation website and browser-local progress notes. Run `npm run website:serve` after configuring its private authentication file as described in [website operation](website/README.md). The server prints a loopback address. Website files and that server are not included in the VSIX; this README is the extension's self-contained UI guide. The website cannot operate phones or execute workflows, and planning notes cannot change verified gates.
 
-- [Push preparation and optional manual Pages deployment](docs/github-setup.md)
-- [Architecture](docs/architecture.md)
-- [Workflow JSON guide](docs/workflows.html)
-- [Contributing](CONTRIBUTING.md)
-- [Security and private reporting](SECURITY.md)
-
-Prepared CI checks Windows, Linux and macOS; those jobs have not run on GitHub yet. Pages deployment is manual-only. No push, tag, publication or deployment is performed during preparation.
+See [contributing](CONTRIBUTING.md), [workflow JSON](docs/workflows.html), [architecture](docs/architecture.md) and [security reporting](SECURITY.md). Configure a private reporting channel before a public listing. Current repository links are provided for source review; public accessibility and hosted CI must be checked before submission. No Marketplace publication, Git tag or deployment is part of readiness preparation.
 
 MIT license. See [LICENSE](LICENSE).

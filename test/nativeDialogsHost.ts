@@ -1,3 +1,4 @@
+import { extensionId } from './extensionIdentity';
 import * as vscode from 'vscode';
 import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
@@ -8,7 +9,7 @@ import { AdbClient, deviceArgs } from '../src/platforms/android/AdbClient';
 
 export async function run(): Promise<void> {
   console.log('MobileFlow native dialog tests starting');
-  const extension = vscode.extensions.getExtension('mobileflow-local.mobileflow');
+  const extension = vscode.extensions.getExtension(extensionId);
   assert.ok(extension); await extension.activate();
   const root = process.env.MOBILEFLOW_HARDWARE_ROOT || extension.extensionPath;
   const directory = join(root, 'artifacts', 'hardware');

@@ -1,0 +1,90 @@
+{
+  "schemaVersion": 1,
+  "checkedAt": "2026-10-15T09:15:48.327532+00:00",
+  "scope": "Guided Android debug APK building for local desktop VS Code",
+  "sourceVersion": "0.4.0",
+  "publisher": "jenga",
+  "releaseStatusChanged": false,
+  "published": false,
+  "implementation": {
+    "status": "PASS",
+    "projectTypes": [
+      "Flutter",
+      "React Native",
+      "Native Android"
+    ],
+    "ui": "MobileFlow / Build Project / Choose folder & build APK",
+    "confirmation": "Explicit trusted-project folder, working directory and fixed command review before task execution",
+    "deviceActions": "No build command invokes ADB, iOS discovery, installation, app launch or data clearing"
+  },
+  "verification": [
+    {
+      "name": "Automated suite",
+      "status": "PASS",
+      "total": 125,
+      "passed": 124,
+      "failed": 0,
+      "skipped": 1
+    },
+    {
+      "name": "Exact package installed-host checks",
+      "status": "PASS",
+      "evidence": "artifacts/project-build-r2-installed-dem5ktj3/host-results.json",
+      "checks": 9
+    },
+    {
+      "name": "Synthetic compiler fixtures and real VS Code task lifecycle",
+      "status": "PASS",
+      "evidence": "artifacts/project-build-host-HNMDct/results.json",
+      "checks": 7,
+      "limitation": "Fixtures are not real Flutter or Gradle toolchains and outputs are not installable APKs"
+    },
+    {
+      "name": "Real Flutter Android build",
+      "status": "PENDING",
+      "prerequisites": "Flutter SDK, prepared project dependencies, Android SDK/JDK and an approved real app folder"
+    },
+    {
+      "name": "Real React Native Android build",
+      "status": "PENDING",
+      "prerequisites": "Prepared React Native project with native android directory, JDK and Android SDK; Metro for normal debug app use"
+    },
+    {
+      "name": "Real native Android build",
+      "status": "PENDING",
+      "prerequisites": "Prepared Gradle project, compatible JDK and Android SDK"
+    },
+    {
+      "name": "Windows and macOS task execution",
+      "status": "PENDING",
+      "prerequisites": "Native host with toolchains and disposable app projects"
+    },
+    {
+      "name": "Website and repository candidate checks",
+      "status": "PASS"
+    },
+    {
+      "name": "Marketplace publisher ownership",
+      "status": "BLOCKED",
+      "reason": "jenga ownership remains unverified; no publishing performed"
+    }
+  ],
+  "package": {
+    "path": "mobileflow-jenga-0.4.0-project-build-review-r2.vsix",
+    "sha256": "99fb943ebcf9563d363f2bf5854dde336305f4bf2021c8f89eb00c723eae6d4f",
+    "preRelease": true
+  },
+  "limitations": [
+    "Android debug APKs only; no release signing or iOS build support",
+    "Custom build flavors/arguments and custom module output discovery are not configured",
+    "Expo requires an existing generated native Android project",
+    "Remote-window builds are blocked to keep local detection and task execution on the same machine",
+    "Project selection lasts for the current extension session"
+  ],
+  "officialReferences": [
+    "https://docs.flutter.dev/deployment/android",
+    "https://reactnative.dev/docs/build-speed",
+    "https://developer.android.com/build/building-cmdline",
+    "https://code.visualstudio.com/api/extension-guides/task-provider"
+  ]
+}

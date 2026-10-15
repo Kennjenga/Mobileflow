@@ -1,3 +1,4 @@
+import { extensionId } from './extensionIdentity';
 import * as vscode from 'vscode';
 import assert from 'node:assert/strict';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -10,7 +11,7 @@ import { DeviceTreeProvider } from '../src/views/DeviceTreeProvider';
 export async function run(): Promise<void> {
   const root = process.env.MOBILEFLOW_BUILDER_EVIDENCE!;
   const checks: string[] = [];
-  const extension = vscode.extensions.getExtension('mobileflow-local.mobileflow'); assert.ok(extension);
+  const extension = vscode.extensions.getExtension(extensionId); assert.ok(extension);
   await extension.activate(); assert.ok(extension.isActive); checks.push('Extension activates in an isolated real VS Code host');
   const config = vscode.workspace.getConfiguration('mobileflow');
   assert.equal(config.get('ios.enabled'), false); checks.push('iOS discovery is disabled by default');

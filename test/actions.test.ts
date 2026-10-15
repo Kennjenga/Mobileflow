@@ -103,3 +103,18 @@ test('cancelling emulator startup stops only its owned child', async () => {
   await assert.rejects(emulator.launch('Test_AVD', () => {}, controller.signal), CommandCancelled);
   assert.equal(stopped, fake.child); assert.ok(fake.killed());
 });
+
+test('emulator shutdown targets one emulator and rejects physical or malformed serials', async () => {
+  const calls: string[][] = [];
+  const controller = new AbortController();
+  const adb = new AdbClient(resolver(), { run: async (_file, args, options) => {
+    calls.push([...args]); assert.equal(options?.signal, controller.signal); assert.equal(options?.timeoutMs, 10_000);
+    return { stdout: Buffer.from('OK\n'), stderr: Buffer.alloc(0) };
+  } });
+  await adb.stopEmulator('emulator-5554', controller.signal);
+  assert.deepEqual(calls, [['-s', 'emulator-5554', 'emu', 'kill']]);
+  for (const serial of ['phone', '-e', 'emulator-5554;reboot', 'emulator-', 'emulator-5554\n']) await assert.rejects(adb.stopEmulator(serial), /emulator serial/);
+  assert.equal(calls.length, 1);
+  controller.abort(); await assert.rejects(adb.stopEmulator('emulator-5554', controller.signal), CommandCancelled);
+  assert.equal(calls.length, 1);
+});
