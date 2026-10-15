@@ -44,6 +44,8 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand('mobileflow.addBuildProjects', () => projectBuild.select()),
     vscode.commands.registerCommand('mobileflow.removeBuildProject', (folder) => projectBuild.remove(folder)),
     vscode.commands.registerCommand('mobileflow.prepareAndroidProject', (folder) => projectBuild.prepareAndroid(folder)),
+    vscode.commands.registerCommand('mobileflow.buildReleaseApk', (folder) => projectBuild.build(folder, 'release-apk')),
+    vscode.commands.registerCommand('mobileflow.buildReleaseAab', (folder) => projectBuild.build(folder, 'release-aab')),
     vscode.commands.registerCommand('mobileflow.buildProject', (folder) => projectBuild.build(folder)),
     vscode.commands.registerCommand('mobileflow.cancelProjectBuild', () => projectBuild.cancel()),
     vscode.commands.registerCommand('mobileflow.showBuildOutput', () => projectBuild.showOutput()),

@@ -1,7 +1,7 @@
 import * as vscode from 'vscode';
 import { basename, isAbsolute } from 'node:path';
 import { realpath, stat } from 'node:fs/promises';
-import { BuildProject, detectBuildProject, findBuildApks, planBuild, planExpoAndroidSetup } from './projectBuild';
+import { BuildVariant, BuildProject, detectBuildProject, findBuildApks, planBuild, planExpoAndroidSetup } from './projectBuild';
 import { BuildTaskRunner } from './BuildTaskRunner';
 import { CommandCancelled } from '../utils/processRunner';
 
@@ -31,11 +31,13 @@ export class ProjectBuildController implements vscode.TreeDataProvider<BuildRow>
       ...(this.active === entry ? [action('Cancel build', 'debug-stop', 'mobileflow.cancelProjectBuild', [])] : [{label:'Another project operation is in progress',icon:'info'}])];
     return [
       { label: entry.status, icon: 'info', folder: entry.root },
+      action('Install APK file…', 'file', 'mobileflow.installApk', []),
       ...(entry.available ? [action('Install APK from this folder…', 'package', 'mobileflow.installApkFromFolder')] : []),
       action('Install APK from another folder…', 'folder-opened', 'mobileflow.installApkFromFolder', []),
       ...(!entry.available ? [{label:'Folder unavailable; add its new location',icon:'info'}]
         : !entry.project ? [{label:'Building requires an app project root',icon:'info'}]
-        : [action(entry.project.needsAndroidSetup ? 'Prepare Android & build APK…' : 'Build debug APK', 'play', 'mobileflow.buildProject')]),
+        : [action(entry.project.needsAndroidSetup ? 'Prepare Android & build APK…' : 'Build APK · Debug', 'play', 'mobileflow.buildProject')]),
+      ...(entry.available && entry.project ? [action('Build APK · Release', 'package', 'mobileflow.buildReleaseApk'), action('Build AAB · Release (Google Play)', 'package', 'mobileflow.buildReleaseAab')] : []),
       ...(entry.available && entry.project?.needsAndroidSetup ? [action('Prepare Expo Android project…', 'tools', 'mobileflow.prepareAndroidProject')] : []),
       ...entry.artifacts.map(file => action(basename(file), 'package', 'mobileflow.revealBuildArtifact', [file])),
       action('Remove from list', 'close', 'mobileflow.removeBuildProject')
@@ -138,28 +140,32 @@ export class ProjectBuildController implements vscode.TreeDataProvider<BuildRow>
       this.busy = false; this.active = undefined; if (!this.stopped) this.changed.fire();
     }
   }
-  async build(target?: FolderTarget): Promise<void> {
+  async build(target?: FolderTarget, variant: BuildVariant = 'debug-apk'): Promise<void> {
     await this.operate(target, async entry => {
       let project = await detectBuildProject(entry.root); entry.project = project; entry.artifacts = [];
       if (project.needsAndroidSetup) {
         const prepared = await this.generateAndroid(entry, project); if (!prepared) return;
         project = prepared; entry.project = project;
       }
+      const format = variant === 'release-aab' ? 'AAB' : 'APK';
+      const mode = variant === 'debug-apk' ? 'debug' : 'release';
+      const buildName = `${mode} ${format}`;
+      const button = `Build ${format}`;
       const sdkPath = vscode.workspace.getConfiguration('mobileflow').get<string>('sdkPath');
-      const plan = await planBuild(project, process.platform, process.env, sdkPath), command = [plan.command, ...plan.args].join(' ');
-      const decision = await vscode.window.showWarningMessage(`Build ${project.kind} Android debug APK?`, { modal: true,
-        detail: `Project: ${project.root}\nWorking folder: ${plan.directory}\nAndroid SDK: ${plan.env?.ANDROID_HOME ?? 'inherited environment or project configuration'}\nCommand: ${command}\n\nOnly continue if you trust this folder and its build scripts. The build executes project and dependency code, writes build outputs and may download Gradle/SDK dependencies. MobileFlow does not install global tools or install, launch or clear apps on devices.${(project.kind === 'React Native' || project.kind === 'Expo') ? '\nReact Native debug apps normally require Metro when launched. Metro is not started by this build.' : ''}` }, 'Build APK');
-      if (decision !== 'Build APK' || this.stopped || this.cancelled) return;
-      this.requireLocalTrust(); entry.status = 'Building debug APK…'; this.changed.fire();
-      this.output.appendLine(`\n${new Date().toISOString()} — ${project.kind} Android debug build\nProject: ${project.root}\nWorking folder: ${plan.directory}\nAndroid SDK: ${plan.env?.ANDROID_HOME ?? 'inherited environment or project configuration'}\nCommand: ${command}\nCompiler output: MobileFlow task terminal.`);
+      const plan = await planBuild(project, process.platform, process.env, sdkPath, variant), command = [plan.command, ...plan.args].join(' ');
+      const decision = await vscode.window.showWarningMessage(`Build ${project.kind} Android ${buildName}?`, { modal: true,
+        detail: `Project: ${project.root}\nWorking folder: ${plan.directory}\nAndroid SDK: ${plan.env?.ANDROID_HOME ?? 'inherited environment or project configuration'}\nCommand: ${command}\n\nOnly continue if you trust this folder and its build scripts. The build executes project and dependency code, writes build outputs and may download Gradle/SDK dependencies. MobileFlow does not install global tools or install, launch or clear apps on devices.${mode === 'release' ? '\nRelease builds use the project’s existing signing configuration. MobileFlow does not create signing keys or verify signing. An AAB cannot be installed directly on a device. Nothing is uploaded or published.' : ''}${(mode === 'debug' && (project.kind === 'React Native' || project.kind === 'Expo')) ? '\nReact Native debug apps normally require Metro when launched. Metro is not started by this build.' : ''}` }, button);
+      if (decision !== button || this.stopped || this.cancelled) return;
+      this.requireLocalTrust(); entry.status = `Building ${buildName}…`; this.changed.fire();
+      this.output.appendLine(`\n${new Date().toISOString()} — ${project.kind} Android ${buildName} build\nProject: ${project.root}\nWorking folder: ${plan.directory}\nAndroid SDK: ${plan.env?.ANDROID_HOME ?? 'inherited environment or project configuration'}\nCommand: ${command}\nCompiler output: MobileFlow task terminal.`);
       await this.runner.run(plan); if (this.stopped || this.cancelled) return;
-      entry.artifacts = await findBuildApks(project); if (this.stopped || this.cancelled) return;
-      entry.status = entry.artifacts.length ? 'Build succeeded' : 'Build succeeded · locate APK in terminal';
-      this.output.appendLine(`Build exited successfully.${entry.artifacts.length ? `\nAPK outputs:\n${entry.artifacts.join('\n')}` : '\nNo APK found in conventional app output folders. Check the task terminal for custom module or variant outputs.'}`);
+      entry.artifacts = await findBuildApks(project, variant); if (this.stopped || this.cancelled) return;
+      entry.status = entry.artifacts.length ? 'Build succeeded' : `Build succeeded · locate ${format} in terminal`;
+      this.output.appendLine(`Build exited successfully.${entry.artifacts.length ? `\n${format} outputs:\n${entry.artifacts.join('\n')}` : `\nNo ${format} found in conventional app output folders. Check the task terminal for custom module or variant outputs.`}`);
       if (entry.artifacts.length) {
         const artifact = entry.artifacts[0];
-        void vscode.window.showInformationMessage(`Android debug build succeeded. ${entry.artifacts.length} APK output(s) found.`, 'Show APK').then(choice => { if (choice === 'Show APK' && !this.stopped) void this.reveal(artifact); });
-      } else void vscode.window.showInformationMessage('Build succeeded; check the task terminal for APK locations.');
+        void vscode.window.showInformationMessage(`Android ${buildName} build succeeded. ${entry.artifacts.length} ${format} output(s) found. Signing and publication readiness have not been verified.`, `Show ${format}`).then(choice => { if (choice === `Show ${format}` && !this.stopped) void this.reveal(artifact); });
+      } else void vscode.window.showInformationMessage(`Build succeeded; check the task terminal for ${format} locations.`);
     }, 'Build failed');
   }
   private async generateAndroid(entry: FolderEntry, project: BuildProject): Promise<BuildProject | undefined> {

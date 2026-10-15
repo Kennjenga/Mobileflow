@@ -24,8 +24,8 @@ function button(label: string, action: () => void, disabled = false): HTMLButton
 function stepSummary(step: WorkflowDraft['steps'][number]): string {
   switch (step.type) {
     case 'install': return step.apkPath?.split(/[\\/]/).pop() || 'Choose a local APK';
-    case 'launch': return step.packageId || 'Set the Android package';
-    case 'stop': return step.packageId || 'Set the Android package';
+    case 'launch': return step.packageId || 'Use app identity from preceding APK';
+    case 'stop': return step.packageId || 'Use app identity from preceding APK';
     case 'logs': return `${step.lines ?? 200} recent log entries`;
     case 'metadata': return 'Model and Android version';
     case 'screenshot': return 'PNG saved to local run storage';
@@ -90,7 +90,7 @@ function render(): void {
       label.append(input); parameters.append(label);
     };
     if (step.type === 'install') { field('Local APK path', 'apkPath', 'Choose an APK on this computer'); parameters.append(button('Browse APK', () => send('pickApk', { index: selected }))); }
-    if (step.type === 'launch' || step.type === 'stop') field('Android package', 'packageId', 'com.example.app');
+    if (step.type === 'launch' || step.type === 'stop') field('Android application ID (blank = preceding APK)', 'packageId', 'Auto from APK, or com.example.app');
     if (step.type === 'launch') field('Activity (optional)', 'activity', '.MainActivity or leave blank');
     if (step.type === 'logs') field('Recent log entries', 'lines', '1–1000');
     if (step.type === 'metadata' || step.type === 'screenshot' || step.type === 'deviceIdentity') parameters.append(text('p', 'Ready to use. No additional settings needed.'));

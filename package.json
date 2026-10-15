@@ -185,6 +185,18 @@
         "title": "Remove Project from List",
         "category": "MobileFlow",
         "icon": "$(close)"
+      },
+      {
+        "command": "mobileflow.buildReleaseApk",
+        "title": "Build Android Release APK",
+        "category": "MobileFlow",
+        "icon": "$(package)"
+      },
+      {
+        "command": "mobileflow.buildReleaseAab",
+        "title": "Build Android Release AAB",
+        "category": "MobileFlow",
+        "icon": "$(package)"
       }
     ],
     "viewsContainers": {

@@ -96,3 +96,11 @@ test('iOS plans are rejected by the run service before discovery, selection or n
     await manager.refresh(); await manager.select(first.id); await service.run(createBuiltin('debug-snapshot')); assert.equal(actions, 4); assert.equal(confirmations, 1);
   } finally { duringConfirm = undefined; service.dispose(); engine.dispose(); manager.dispose(); }
 });
+
+test('built-in Install and Launch prepares automatic APK identity without package or activity prompts',async()=>{
+ const f=await setup();const prior=(mock.window as any).showOpenDialog;let captured:any;
+ (mock.window as any).showOpenDialog=async()=>[{scheme:'file',fsPath:require('node:path').join(require('node:os').tmpdir(),'app.apk')}];
+ const stop=registerWorkflowCommands({subscriptions:[]} as any,f.manager,f.engine,{} as any,{} as any,{appendLine(){}} as any,{run:async(value:unknown)=>{captured=value;},dispose(){}} as any);
+ inputCount=0;try{await commands.get('mobileflow.runWorkflow')!({id:'install-launch',name:'Install & Launch',steps:['install','launch']});assert.equal(inputCount,0);assert.deepEqual(captured.steps[1],{type:'launch',packageId:''});}
+ finally{(mock.window as any).showOpenDialog=prior;stop();f.dispose();f.manager.dispose();}
+});

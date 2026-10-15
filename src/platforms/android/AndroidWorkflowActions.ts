@@ -18,6 +18,7 @@ export class AndroidWorkflowActions implements WorkflowActions {
         if (!file.isFile()) throw new Error('APK path must refer to a local file.');
         priorInstall = true;
       }
+      if ((step.type === 'launch' || step.type === 'stop') && !step.packageId) throw new Error('Resolve the app identity from the APK before running this workflow.');
       if ((step.type === 'launch' || step.type === 'stop') && !priorInstall) await this.adb.checkPackage(device.serial, step.packageId, signal);
       checkCancelled(signal);
     }

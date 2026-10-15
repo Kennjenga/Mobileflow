@@ -11,12 +11,13 @@ export async function inspectApk(file: string): Promise<ApkFile> {
 }
 const excluded = new Set(['node_modules', '.git', '.gradle', '.dart_tool', '.pub-cache', '.idea', '.vscode', 'Pods', 'intermediates']);
 /** Bounded, read-only discovery; never executes project files or follows nested symlinks. */
-export async function findFolderApks(folder: string, signal?: AbortSignal): Promise<{ root: string; files: ApkFile[] }> {
+export async function findFolderApks(folder: string, signal?: AbortSignal): Promise<{ root: string; files: ApkFile[]; truncated: boolean }> {
   if (!isAbsolute(folder)) throw new Error('Choose an absolute local project or build folder.');
   const root = await realpath(folder);
   if (!(await lstat(root)).isDirectory()) throw new Error('Choose a project or build folder.');
   const files: ApkFile[] = [];
   let visited = 0;
+  let truncated = false;
   async function walk(directory: string, depth: number): Promise<void> {
     checkCancelled(signal);
     const entries = await opendir(directory);
@@ -26,7 +27,7 @@ export async function findFolderApks(folder: string, signal?: AbortSignal): Prom
       const file = join(directory, entry.name), output = relative(root, file);
       if (entry.isSymbolicLink() || entry.name.startsWith('.') || excluded.has(entry.name)) continue;
       if (entry.isDirectory()) {
-        if (depth === 0) throw new Error('The folder is nested too deeply to inspect completely. Choose a narrower build or APK output folder.');
+        if (depth === 0) { truncated = true; continue; }
         await walk(file, depth - 1);
       } else if (entry.isFile() && /\.apk$/i.test(entry.name) && !/(?:^|[\\/])androidTest(?:[\\/]|$)|-androidTest\.apk$/i.test(output)) {
         const info = await lstat(file);
@@ -41,5 +42,5 @@ export async function findFolderApks(folder: string, signal?: AbortSignal): Prom
     if ((error as NodeJS.ErrnoException).code) throw new Error(`Could not fully inspect the folder (${(error as NodeJS.ErrnoException).code}). Choose an accessible build or APK output folder and retry.`);
     throw error;
   }
-  return { root, files: files.sort((a,b) => b.modified - a.modified || a.path.localeCompare(b.path)) };
+  return { root, truncated, files: files.sort((a,b) => b.modified - a.modified || a.path.localeCompare(b.path)) };
 }

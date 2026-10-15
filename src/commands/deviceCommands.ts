@@ -119,6 +119,7 @@ export function registerDeviceCommands(context: vscode.ExtensionContext, manager
     if (!folder) return;
     if (folder.scheme !== 'file') throw new Error('Choose a local project or build folder available on this machine.');
     const found = await progress('Finding Android APKs', signal => findFolderApks(folder!.fsPath, signal));
+    if (found.truncated) { output.appendLine('APK search skipped folders deeper than 10 levels. Choose a narrower output folder to inspect those.'); void vscode.window.showInformationMessage('APK search skipped deeply nested folders. You can select an APK directly using MobileFlow: Install APK.'); }
     if (!found.files.length) throw new Error('No non-empty app APK found. Build the app first, or choose the folder containing its APK output. AAB and APKS bundles are not APK files.');
     let file: ApkFile | undefined = found.files[0];
     if (found.files.length > 1) {

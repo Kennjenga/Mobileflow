@@ -128,3 +128,19 @@ test('configured SDK is forwarded as task-local Android environment without edit
     const {access}=await import('node:fs/promises');await assert.rejects(access(join(f.root,'local.properties')));
   }finally{await f.dispose();}
 });
+
+test('release APK and AAB plans are distinct and only matching format/variant outputs are returned',async()=>{
+ const f=await fixture();try{
+  await f.gradle();const project=await detectBuildProject(f.root);
+  const apk=await planBuild(project,process.platform,process.env,undefined,'release-apk');assert.equal(apk.args[0],'assembleRelease');
+  const aab=await planBuild(project,process.platform,process.env,undefined,'release-aab');assert.equal(aab.args[0],'bundleRelease');assert.match(aab.label!,/release AAB/);
+  await f.put('app/build/outputs/apk/debug/app-debug.apk');await f.put('app/build/outputs/apk/release/app-release-unsigned.apk');await f.put('app/build/outputs/bundle/release/app-release.aab');
+  assert.deepEqual(await findBuildApks(project,'release-aab'),[join(f.root,'app/build/outputs/bundle/release/app-release.aab')]);
+  assert.deepEqual(await findBuildApks(project,'release-apk'),[join(f.root,'app/build/outputs/apk/release/app-release-unsigned.apk')]);
+  await f.put('pubspec.yaml','dependencies:\n  flutter:\n    sdk: flutter\n');await f.gradle('android/');await f.put('.dart_tool/package_config.json','{}');
+  await f.put('bin/flutter','fixture');await chmod(join(f.root,'bin/flutter'),0o755);
+  const flutter=await detectBuildProject(f.root),plan=await planBuild(flutter,'linux',{PATH:join(f.root,'bin')},undefined,'release-aab');
+  assert.deepEqual(plan.args,['build','appbundle','--release','--no-pub']);
+  await f.put('build/app/outputs/bundle/release/app-release.aab');assert.equal((await findBuildApks(flutter,'release-aab')).length,1);
+ }finally{await f.dispose();}
+});

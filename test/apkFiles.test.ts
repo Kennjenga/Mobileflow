@@ -21,7 +21,7 @@ test('APK discovery reports empty, invalid and overly deep folders, and respects
   const f=await fixture();try{
     assert.deepEqual((await findFolderApks(f.root)).files,[]);await assert.rejects(findFolderApks('relative'),/absolute local/);
     const controller=new AbortController();controller.abort();await assert.rejects(findFolderApks(f.root,controller.signal),/cancelled/);
-    await f.put(Array(13).fill('nested').join('/')+'/app.apk');await assert.rejects(findFolderApks(f.root),/nested too deeply/);
+    await f.put(Array(13).fill('nested').join('/')+'/app.apk');await f.put('app-debug.apk');const result=await findFolderApks(f.root);assert.equal(result.truncated,true);assert.equal(result.files.length,1);
   }finally{await f.dispose();}
 });
 test('APK fingerprints detect replacement or edits after selection',async()=>{

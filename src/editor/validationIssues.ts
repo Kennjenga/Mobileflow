@@ -9,6 +9,10 @@ export function validationIssues(draft: WorkflowDraft): ValidationIssue[] {
     : { version: 1, id: 'draft', name: 'Draft', steps: [{ type: 'metadata' }] };
   probe('id', { ...valid, id: draft.id }); probe('name', { ...valid, name: draft.name });
   if (!draft.steps.length) issues.push({ field: 'steps', message: 'Add at least one step.' });
-  draft.steps.forEach((step, index) => probe(`steps.${index}`, { ...valid, steps: [step] }));
+  draft.steps.forEach((step, index) => {
+    const install = draft.steps.slice(0, index).reverse().find(value => value.type === 'install');
+    const steps = (step.type === 'launch' || step.type === 'stop') && !step.packageId && install ? [install, step] : [step];
+    probe(`steps.${index}`, { ...valid, steps });
+  });
   return issues;
 }

@@ -1,3 +1,5 @@
+import { readApkIdentity, resolveWorkflowApks } from '../platforms/android/apkIdentity';
+import { ProcessRunner } from '../utils/processRunner';
 import { requireAndroidCapability } from '../core/DeviceCapabilities';
 import * as vscode from 'vscode';
 import { DeviceManager } from '../core/DeviceManager';
@@ -20,7 +22,15 @@ export class WorkflowRunService {
     if (this.preparing) throw new Error('Finish or cancel the current workflow confirmation first.');
     this.preparing = true; let ownsPreparation = true;
     try {
-      const definition = validateWorkflow(input); requireExecutableWorkflow(definition); checkCancelled(observer.signal); await this.manager.refresh('android'); checkCancelled(observer.signal);
+      let definition = validateWorkflow(input); requireExecutableWorkflow(definition); checkCancelled(observer.signal);
+      if (definition.version === 1 && definition.steps.some(s => (s.type === 'launch' || s.type === 'stop') && !s.packageId)) {
+        if (!vscode.workspace.isTrusted) throw new Error('Trust the workspace before inspecting an APK.');
+        const runner = new ProcessRunner();
+        try { definition = await resolveWorkflowApks(definition, file => readApkIdentity(file, vscode.workspace.getConfiguration('mobileflow').get<string>('sdkPath'), runner)); }
+        finally { runner.dispose(); }
+        checkCancelled(observer.signal);
+      }
+      await this.manager.refresh('android'); checkCancelled(observer.signal);
       let device = this.manager.activeDevice;
       if (!device) {
         const online = this.manager.devices.filter(value => value.state === 'online' && value.platform === 'android');

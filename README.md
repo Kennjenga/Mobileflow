@@ -6,7 +6,7 @@ Android project builds, device automation and visual workflows inside VS Code, w
 
 ## What MobileFlow does
 
-- Detect Flutter, Expo, React Native and native Android projects and build Android debug APKs after reviewing the exact folder and command.
+- Detect Flutter, Expo, React Native and native Android projects and build Android debug APKs, release APKs and release AABs after reviewing the exact folder and command.
 - Discover and explicitly select Android devices and running emulators.
 - Capture screenshots, install local APKs, stream Logcat and launch existing Android emulators.
 - Create sequential workflows for installation, app launch/stop, metadata, screenshots and bounded logs.
@@ -55,7 +55,7 @@ Individual Android commands are available from an online device's context menu a
 
 ## Build an Android app from a folder
 
-In **MobileFlow → Build Projects**, click **Add folders…** in the header (or run **MobileFlow: Add Project Folders**). Select multiple app or APK folders in one picker, or add more later. Each folder appears as an expandable entry with its own **Build debug APK**, **Install APK from this folder…**, Expo setup when required, run status and discovered outputs. Adding a folder does not build, generate native files or install anything.
+In **MobileFlow → Build Projects**, click **Add folders…** in the header (or run **MobileFlow: Add Project Folders**). Select multiple app or APK folders in one picker, or add more later. Each folder appears as an expandable entry with its own **Build APK · Debug**, **Build APK · Release**, **Build AAB · Release (Google Play)**, **Install APK from this folder…**, Expo setup when required, run status and discovered outputs. Adding a folder does not build, generate native files or install anything.
 
 Folders are deduplicated and the list is saved locally in the current VS Code profile (up to 50 entries). **Remove from list** only removes the bookmark; it never deletes project files. A moved or missing saved folder remains marked unavailable. Build and prepare actions on an entry use that exact folder. The Command Palette asks which project to use when several are listed; builds run one at a time with their existing confirmations. APK-only folders offer installation without build-project detection.
 
@@ -68,11 +68,11 @@ Use the build action under the intended app, review the framework, working folde
 | React Native | App root containing `package.json` and `android/` | Android Gradle wrapper: `assembleDebug --console=plain --no-daemon` | Project dependencies installed; native Android project generated; compatible JDK and Android SDK |
 | Native Android | Gradle project root, or its parent containing `android/` | Gradle wrapper: `assembleDebug --console=plain --no-daemon` | Gradle wrapper and settings, compatible JDK and Android SDK |
 
-The build runs in a visible VS Code task terminal. Use **Cancel build** in the sidebar, **MobileFlow: Cancel Project Build**, or the task terminal’s terminate action. MobileFlow cancels only its own build task. Build success requires exit code zero; failures and cancellation do not report successful APK creation. Conventional debug APK outputs appear as **Show APK** rows after success. Custom modules/output directories may require locating the APK in the terminal.
+The build runs in a visible VS Code task terminal. Use **Cancel build** in the sidebar, **MobileFlow: Cancel Project Build**, or the task terminal’s terminate action. MobileFlow cancels only its own build task. Build success requires exit code zero; failures and cancellation do not report successful APK creation. Conventional APK/AAB outputs for the selected build type appear as **Show APK** rows after success. Custom modules/output directories may require locating the APK in the terminal.
 
 When `mobileflow.sdkPath` is set, build tasks receive it as `ANDROID_HOME` and a matching `ANDROID_SDK_ROOT`. The setting is checked before execution and shown in the build confirmation/output. This only changes the task environment; MobileFlow does not write `local.properties` or change the machine’s environment. Project-level SDK configuration can still take precedence.
 
-A build does not need a connected device. To deploy separately, use **Install APK from this folder…** to discover its APKs, or **Install APK** on the intended Android device to choose a file directly. React Native debug apps normally need Metro running when launched; this flow does not start Metro. Custom flavors requiring extra arguments, release signing, iOS builds and remote-window builds are not covered by this first build flow.
+A build does not need a connected device. To deploy separately, use **Install APK from this folder…** to discover its APKs, or **Install APK** on the intended Android device to choose a file directly. React Native debug apps normally need Metro running when launched; this flow does not start Metro. Custom flavors requiring extra arguments, signing configuration, iOS builds and remote-window builds are not covered by this first build flow.
 
 A trusted workspace and an explicit folder/command confirmation are required: build scripts execute project and dependency code. Gradle may download its distribution and project/SDK dependencies into the configured environment. MobileFlow does not install global tools, run package-manager installation automatically or clear project/device data. Folder bookmarks persist locally; run statuses and discovered outputs are maintained per entry for the current session. Windows uses the project’s `gradlew.bat`; Linux/macOS require an executable `gradlew`. Building currently requires a local desktop window so filesystem inspection and task execution happen on the same machine. Windows/macOS build execution and full framework toolchains still need qualification; Linux task orchestration is checked with disposable fixtures.
 
@@ -92,7 +92,7 @@ Choose the app’s project root or its build/output folder. No rebuild is requir
 
 Next, select an online Android target if needed and confirm the exact APK and device. MobileFlow checks the APK has not changed and the confirmed device remains available before using the existing ADB installation flow. Cancelling any picker or confirmation installs nothing. The command does not launch apps, clear app data or alter authorization. Installation can replace an installed app, and APK contents/signing are ultimately checked by Android.
 
-Use a trusted workspace and a local folder accessible to the machine running the extension. Dependency/cache directories, nested symbolic links, intermediate outputs and standard Android test APKs are skipped. Scanning is bounded to 10 nested levels, 20,000 entries and 200 APKs. If a folder cannot be inspected fully, choose a narrower APK output directory. Empty APKs, AAB and APKS bundles are not selected. No matching APK means the app still needs to be built or a different output folder selected.
+Use a trusted workspace and a local folder accessible to the machine running the extension. Dependency/cache directories, nested symbolic links, intermediate outputs and standard Android test APKs are skipped. Scanning is bounded to 10 nested levels, 20,000 entries and 200 APKs. Deep folders are skipped with a warning while discovered APKs remain selectable. If the entry/file cap is exceeded or a folder is inaccessible, choose a narrower APK output directory. Empty APKs, AAB and APKS bundles are not selected. No matching APK means the app still needs to be built or a different output folder selected.
 
 ## Configure Android tools
 
@@ -158,3 +158,9 @@ A source checkout also includes a documentation website and browser-local progre
 See [contributing](CONTRIBUTING.md), [workflow JSON](docs/workflows.html), [architecture](docs/architecture.md) and [security reporting](SECURITY.md). Configure a private reporting channel before a public listing. Current repository links are provided for source review; public accessibility and hosted CI must be checked before submission. No Marketplace publication, Git tag or deployment is part of readiness preparation.
 
 MIT license. See [LICENSE](LICENSE).
+
+## App identity and release build outputs
+
+**Install & Launch** reads the application ID and launcher activity from the selected APK using the installed SDK Build-Tools `aapt2`; no package or activity typing is required. Configure `mobileflow.sdkPath` if SDK environment variables are unset. A missing tool, invalid APK or missing launcher fails before installation. In a saved custom workflow, leave the Android application ID blank after an Install APK step to use that APK automatically. Clear an old manually entered ID to enable detection. Explicit IDs remain supported for multi-app workflows; restart-only workflows still require an explicit application ID. The resolved app and activity appear in the run confirmation.
+
+Each project offers **Install APK file…**, folder APK discovery, **Build APK · Debug**, **Build APK · Release**, and **Build AAB · Release (Google Play)**. Release commands use the project’s existing signing configuration; MobileFlow does not create keys, verify production signatures or publish artifacts. A successful release build does not establish store readiness. AAB files are build outputs for distribution and cannot be installed directly using the APK install action. Native Windows/macOS and real release builds still need qualification. See the [Android command-line build guide](https://developer.android.com/build/building-cmdline), [Flutter release guide](https://docs.flutter.dev/deployment/android), and [AAPT2 documentation](https://developer.android.com/tools/aapt2).

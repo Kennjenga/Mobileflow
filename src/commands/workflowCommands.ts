@@ -44,7 +44,7 @@ export function registerWorkflowCommands(context: vscode.ExtensionContext, manag
           if (files[0].scheme !== 'file') throw new Error('Choose a local APK.');
           apkPath = files[0].fsPath;
         }
-        if (item.steps.includes('launch') || item.steps.includes('stop')) {
+        if (!apkPath && (item.steps.includes('launch') || item.steps.includes('stop'))) {
           const value = await vscode.window.showInputBox({ prompt: 'Android package to launch or restart', placeHolder: 'com.example.app', validateInput: value => validPackageId(value) ? undefined : 'Enter a package identifier such as com.example.app.' });
           if (!value) return; packageId = value;
           if (!validPackageId(value)) throw new Error('Enter a valid Android package identifier such as com.example.app.');

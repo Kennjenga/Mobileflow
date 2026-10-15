@@ -2,6 +2,7 @@ import { access, readdir, readFile, realpath, stat, lstat } from 'node:fs/promis
 import { constants } from 'node:fs';
 import { delimiter, isAbsolute, join, relative, resolve } from 'node:path';
 
+export type BuildVariant = 'debug-apk' | 'release-apk' | 'release-aab';
 export type ProjectKind = 'Flutter' | 'React Native' | 'Expo' | 'Native Android';
 export interface BuildProject { root: string; directory: string; kind: ProjectKind; needsAndroidSetup?: boolean }
 export interface BuildPlan extends BuildProject { command: string; args: string[]; env?: Record<string, string>; shell: boolean; label?: string }
@@ -49,8 +50,12 @@ export async function detectBuildProject(folder: string): Promise<BuildProject> 
   }
   throw new Error('No buildable Android app found in this folder. Choose a Flutter, Expo or React Native app root, or a native Android Gradle root. To install an existing APK from any project or output folder, use MobileFlow: Install APK from Folder.');
 }
-export async function planBuild(project: BuildProject, platform = process.platform, env = process.env, sdkPath?: string): Promise<BuildPlan> {
+export async function planBuild(project: BuildProject, platform = process.platform, env = process.env, sdkPath?: string, variant: BuildVariant = 'debug-apk'): Promise<BuildPlan> {
+  if (!['debug-apk', 'release-apk', 'release-aab'].includes(variant)) throw new Error('Choose Debug APK, Release APK or Release AAB.');
   const windows = platform === 'win32';
+  const mode = variant === 'debug-apk' ? 'debug' : 'release';
+  const format = variant === 'release-aab' ? 'AAB' : 'APK';
+  const label = `${project.kind}: Android ${mode} ${format}`;
   if (project.needsAndroidSetup) throw new Error('Prepare the Expo Android project before building its APK.');
   let taskEnv: Record<string, string> | undefined;
   if (sdkPath) {
@@ -72,7 +77,7 @@ export async function planBuild(project: BuildProject, platform = process.platfo
       try { await access(file, windows ? constants.F_OK : constants.X_OK); } catch { continue; }
       if (!await exists(file)) continue;
       // Windows batch launch uses a fixed command; the resolved folder is passed as environment data.
-      return { ...project, command: windows ? executable : file, args: ['build', 'apk', '--debug', '--no-pub'], shell: windows,
+      return { ...project, command: windows ? executable : file, args: ['build', format === 'AAB' ? 'appbundle' : 'apk', `--${mode}`, '--no-pub'], shell: windows, label,
         ...(windows ? { env: { ...taskEnv, PATH: `${folder};${pathValue}` } } : taskEnv ? { env: taskEnv } : {}) };
     }
     throw new Error('Flutter SDK was not found on PATH. Install Flutter, add its bin folder to PATH, then restart VS Code.');
@@ -83,7 +88,7 @@ export async function planBuild(project: BuildProject, platform = process.platfo
   const wrapper = join(project.directory, windows ? 'gradlew.bat' : 'gradlew');
   try { await access(wrapper, windows ? constants.F_OK : constants.X_OK); }
   catch { throw new Error(windows ? 'The project needs gradlew.bat for Windows builds.' : 'The project needs an executable gradlew wrapper. Check its executable permission before retrying.'); }
-  return { ...project, command: windows ? '.\\gradlew.bat' : wrapper, args: ['assembleDebug', '--console=plain', '--no-daemon'], shell: windows, ...(taskEnv ? { env: taskEnv } : {}) };
+  return { ...project, command: windows ? '.\\gradlew.bat' : wrapper, args: [format === 'AAB' ? 'bundleRelease' : mode === 'release' ? 'assembleRelease' : 'assembleDebug', '--console=plain', '--no-daemon'], shell: windows, label, ...(taskEnv ? { env: taskEnv } : {}) };
 }
 /** Plans native generation only. Execution requires its own explicit source-change confirmation. */
 export async function planExpoAndroidSetup(project: BuildProject, platform = process.platform, env = process.env): Promise<BuildPlan> {
@@ -110,8 +115,9 @@ export async function planExpoAndroidSetup(project: BuildProject, platform = pro
   throw new Error('Node.js was not found on PATH. Install a version supported by this Expo SDK, then restart VS Code.');
 }
 /** Scan conventional APK output folders only; do not walk node_modules or follow symlinks. */
-export async function findBuildApks(project: BuildProject): Promise<string[]> {
-  const roots = project.kind === 'Flutter' ? [join(project.root, 'build', 'app', 'outputs', 'flutter-apk')]
+export async function findBuildApks(project: BuildProject, variant: BuildVariant = 'debug-apk'): Promise<string[]> {
+  const bundle = variant === 'release-aab';
+  const roots = bundle ? [join(project.kind === 'Flutter' ? join(project.root,'build') : project.directory, 'app', ...(project.kind === 'Flutter' ? [] : ['build']), 'outputs', 'bundle')] : project.kind === 'Flutter' ? [join(project.root, 'build', 'app', 'outputs', 'flutter-apk')]
     : [join(project.directory, 'app', 'build', 'outputs', 'apk')];
   const apks: string[] = [];
   async function walk(folder: string, depth: number, base = folder): Promise<void> {
@@ -122,7 +128,7 @@ export async function findBuildApks(project: BuildProject): Promise<string[]> {
       const file = join(folder, entry.name);
       const outputPath = relative(base, file);
       if (entry.isDirectory() && depth > 0) await walk(file, depth - 1, base);
-      else if (entry.isFile() && /\.apk$/i.test(entry.name) && !/androidTest/i.test(outputPath) && /(?:^|[\\/])debug(?:[\\/]|$)|-debug\.apk$/i.test(outputPath)) apks.push(file);
+      else if (entry.isFile() && (bundle ? /\.aab$/i : /\.apk$/i).test(entry.name) && !/androidTest/i.test(outputPath) && (variant === 'debug-apk' ? /(?:^|[\\/])debug(?:[\\/]|$)|-debug\.apk$/i : /(?:^|[\\/])release(?:[\\/]|$)|-release(?:-unsigned)?\.(?:apk|aab)$/i).test(outputPath)) apks.push(file);
     }
   }
   for (const folder of roots) await walk(folder, 4);
