@@ -14,17 +14,34 @@ function parseArgs(args) {
   }
   return result;
 }
-function resolveCli(explicit, platform = process.platform, env = process.env, exists = fs.existsSync) {
+function resolveCli(explicit, platform = process.platform, env = process.env, exists = fs.existsSync, read = fs.readFileSync) {
   const paths = platform === 'win32' ? path.win32 : path;
   const candidates = explicit ? [paths.resolve(explicit)] : (env.PATH || env.Path || '').split(platform === 'win32' ? ';' : path.delimiter)
     .map(folder => folder.replace(/^"|"$/g, '')).filter(folder => folder && paths.isAbsolute(folder))
-    .flatMap(folder => platform === 'win32' ? [paths.join(folder, 'code.cmd'), paths.join(folder, 'Code.exe')] : [paths.join(folder, 'code')]);
+    .flatMap(folder => platform === 'win32' ? ['code.cmd','code-insiders.cmd','Code.exe','Code - Insiders.exe'].map(name => paths.join(folder, name)) : [paths.join(folder, 'code')]);
   for (const candidate of candidates) {
     if (!exists(candidate)) continue;
     if (platform !== 'win32') return { file: candidate, prefix: [], env };
     // Launch the official CLI through Electron in Node mode; never interpolate .cmd text into a shell.
     const base = paths.dirname(candidate);
     for (const directory of [base, paths.dirname(base)]) {
+      // Current Windows installers place resources under a versioned directory.
+      // Read only a literal official launcher line; never execute batch text or
+      // search arbitrary subdirectories for a stale CLI from an earlier update.
+      for (const launcher of ['code.cmd', 'code-insiders.cmd']) {
+        const batch = paths.join(directory, 'bin', launcher);
+        if (!exists(batch)) continue;
+        let text;
+        try { text = read(batch, 'utf8'); } catch { continue; }
+        if (typeof text !== 'string' || text.length > 65536) continue;
+        const lines = [...text.matchAll(/^\s*"%~dp0\.\.[\\/](Code(?: - Insiders)?\.exe)"\s+"%~dp0\.\.[\\/]((?:[a-zA-Z0-9_-]+[\\/])*resources[\\/]app[\\/]out[\\/]cli\.js)"\s+%\*\s*$/gim)];
+        if (lines.length !== 1) continue;
+        const file = paths.join(directory, lines[0][1]);
+        const cli = paths.resolve(directory, lines[0][2]);
+        const relative = paths.relative(directory, cli);
+        if (relative.startsWith('..') || paths.isAbsolute(relative)) continue;
+        if (exists(file) && exists(cli)) return { file, prefix: [cli], env: { ...env, ELECTRON_RUN_AS_NODE: '1' } };
+      }
       const cli = paths.join(directory, 'resources', 'app', 'out', 'cli.js');
       for (const executable of ['Code.exe', 'Code - Insiders.exe']) {
         const file = paths.join(directory, executable);
