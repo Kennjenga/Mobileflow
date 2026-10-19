@@ -1,9 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, rm, chmod } from 'node:fs/promises';
+import { mkdtemp as createTempDirectory, realpath, mkdir, writeFile, rm, chmod } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { detectBuildProject, findBuildApks, planBuild, planExpoAndroidSetup } from '../src/build/projectBuild';
+// Production inspection canonicalizes project and SDK paths. Keep fixture
+// expectations identical across macOS aliases and Windows short-name paths.
+async function mkdtemp(prefix: string): Promise<string> { return realpath(await createTempDirectory(prefix)); }
 async function fixture() {
   const root = await mkdtemp(join(tmpdir(), 'MobileFlow androidTest debug app with spaces-'));
   const put = async (file: string, value = '') => { const location = join(root, file); await mkdir(join(location, '..'), { recursive: true }); await writeFile(location, value); };

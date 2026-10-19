@@ -2,11 +2,14 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import Module from 'node:module';
 import { mkdirSync, writeFileSync, chmodSync } from 'node:fs';
-import { mkdtemp, mkdir, writeFile, chmod, rm, readFile } from 'node:fs/promises';
+import { mkdtemp as createTempDirectory, realpath, mkdir, writeFile, chmod, rm, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import type { BuildPlan } from '../src/build/projectBuild';
 import { CommandCancelled } from '../src/utils/processRunner';
+// Match the canonical paths used by the build controller, including macOS
+// /var aliases and Windows short-name temporary directories on hosted CI.
+async function mkdtemp(prefix: string): Promise<string> { return realpath(await createTempDirectory(prefix)); }
 const processListeners = new Set<(event: any) => void>(), endListeners = new Set<(event: any) => void>();
 let executions: any[] = [], terminateCount = 0, executeError = false;
 class Execution { constructor(public command: unknown, public args: unknown, public options: unknown) {} }
