@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import Module from 'node:module';
-import { mkdtemp, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, realpath, writeFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { DeviceManager } from '../src/core/DeviceManager';
@@ -221,7 +221,7 @@ test('shutdown failure and unconfirmed removal never report success', async () =
 });
 
 async function folderInstallFixture() {
-  const root=await mkdtemp(join(tmpdir(),'MobileFlow APK folder with spaces-'));await writeFile(join(root,'app-debug.apk'),'synthetic APK fixture');
+  const root=await realpath(await mkdtemp(join(tmpdir(),'MobileFlow APK folder with spaces-')));await writeFile(join(root,'app-debug.apk'),'synthetic APK fixture');
   let devices=[device('a'),device('b')];
   const manager=new DeviceManager([{platform:'android',discover:async()=>devices}],{get:()=>undefined,set:async()=>{}});await manager.refresh();await manager.select('android:a');
   const calls:string[][]=[];const output={appendLine(){},show(){}};const coordinator=new DeviceOperationCoordinator();
