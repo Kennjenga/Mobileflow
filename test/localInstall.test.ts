@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, copyFileSync, chmodSync, readdirSync, rmSync, existsSync } from 'node:fs';
+import { mkdtempSync, realpathSync, mkdirSync, writeFileSync, readFileSync, copyFileSync, chmodSync, readdirSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -46,7 +46,7 @@ test('Windows installer rejects missing, ambiguous, oversized and nonliteral lau
   }
 });
 function fixture() {
-  const root=mkdtempSync(join(tmpdir(),'MobileFlow install with spaces-'));mkdirSync(join(root,'scripts'));
+  const root=realpathSync(mkdtempSync(join(tmpdir(),'MobileFlow install with spaces-')));mkdirSync(join(root,'scripts'));
   copyFileSync(resolve(__dirname,'../../scripts/install-local.cjs'),join(root,'scripts/install-local.cjs'));
   writeFileSync(join(root,'package.json'),JSON.stringify({name:'mobileflow',publisher:'jenga',version:'0.4.0',engines:{vscode:'^1.95.0'}}));
   writeFileSync(join(root,'scripts/package.cjs'),`const fs=require('node:fs'),path=require('node:path');if(process.env.MOBILEFLOW_FIXTURE_MODE==='build-fail')process.exit(7);fs.writeFileSync(path.join(__dirname,'..',process.argv[2]),'synthetic package fixture',{flag:'wx'});`);
