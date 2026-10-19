@@ -17,6 +17,34 @@ test('Windows local installation uses the official CLI without a shell or interp
   assert.equal(cli.file,base+'\\Code.exe');assert.deepEqual(cli.prefix,[base+'\\resources\\app\\out\\cli.js']);assert.equal(cli.env.ELECTRON_RUN_AS_NODE,'1');
   assert.throws(()=>resolveCli(undefined,'win32',{PATH:''},()=>false),/CLI was not found/);
 });
+
+test('Windows installer follows the versioned CLI referenced by the official launcher instead of a stale CLI', () => {
+  const base='C:\\Program Files\\Microsoft VS Code', cli=base+'\\6d62b1d5da\\resources\\app\\out\\cli.js';
+  const files=new Set([base+'\\bin\\code.cmd',base+'\\Code.exe',cli,base+'\\resources\\app\\out\\cli.js']);
+  const read=(file:string)=>{assert.equal(file,base+'\\bin\\code.cmd');return '@echo off\r\n"%~dp0..\\Code.exe" "%~dp0..\\6d62b1d5da\\resources\\app\\out\\cli.js" %*\r\n';};
+  for(const explicit of [undefined,base+'\\bin\\code.cmd',base+'\\Code.exe']){
+    const result=resolveCli(explicit,'win32',{Path:base+'\\bin'},(file:string)=>files.has(file),read);
+    assert.equal(result.file,base+'\\Code.exe');assert.deepEqual(result.prefix,[cli]);assert.equal(result.env.ELECTRON_RUN_AS_NODE,'1');
+  }
+});
+
+test('Windows installer supports a versioned Insiders launcher', () => {
+  const base='C:\\Editors\\VS Code Insiders',cli=base+'\\abc123\\resources\\app\\out\\cli.js';
+  const files=new Set([base+'\\Code - Insiders.exe',base+'\\bin\\code-insiders.cmd',cli]);
+  for(const explicit of [undefined,base+'\\bin\\code-insiders.cmd',base+'\\Code - Insiders.exe']){
+    const result=resolveCli(explicit,'win32',{Path:base+'\\bin'},(file:string)=>files.has(file),()=> '"%~dp0..\\Code - Insiders.exe" "%~dp0..\\abc123\\resources\\app\\out\\cli.js" %*');
+    assert.equal(result.file,base+'\\Code - Insiders.exe');assert.deepEqual(result.prefix,[cli]);
+  }
+});
+
+test('Windows installer rejects missing, ambiguous, oversized and nonliteral launcher targets', () => {
+  const base='C:\\Editors\\Code',cli=base+'\\abc123\\resources\\app\\out\\cli.js',prefix='"%~dp0..\\Code.exe" ';
+  const files=new Set([base+'\\Code.exe',base+'\\bin\\code.cmd',cli]);
+  const valid=prefix+'"%~dp0..\\abc123\\resources\\app\\out\\cli.js" %*';
+  for(const text of [prefix+'"%~dp0..\\..\\outside\\resources\\app\\out\\cli.js" %*',prefix+'"%OTHER%\\resources\\app\\out\\cli.js" %*',valid+' & echo unexpected',valid+'\n'+valid,'x'.repeat(65537),prefix+'"%~dp0..\\missing\\resources\\app\\out\\cli.js" %*']){
+    assert.throws(()=>resolveCli(base+'\\bin\\code.cmd','win32',{},(file:string)=>files.has(file),()=>text),/CLI was not found/);
+  }
+});
 function fixture() {
   const root=mkdtempSync(join(tmpdir(),'MobileFlow install with spaces-'));mkdirSync(join(root,'scripts'));
   copyFileSync(resolve(__dirname,'../../scripts/install-local.cjs'),join(root,'scripts/install-local.cjs'));

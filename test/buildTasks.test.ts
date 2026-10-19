@@ -115,7 +115,9 @@ test('Expo setup and APK build require separate approvals; declining build prese
     beforeTaskExit=task=>{if((task.execution as Execution).args instanceof Array&&((task.execution as Execution).args as string[]).includes('prebuild'))f.generate();};
     approvals=['Generate Android project',undefined];await f.controller.build();assert.equal(executions.length,count+1);assert.equal(executions.at(-1).task.name,'Expo: prepare Android project');
     assert.ok(allRows(f.controller).some(row=>row.label==='Android project ready'));
-    approval='Build APK';await f.controller.build();assert.equal(executions.length,count+2);assert.ok((executions.at(-1).task.execution.args as string[]).includes('assembleDebug'));
+    approval='Build APK';await f.controller.build();assert.equal(executions.length,count+2);
+    const buildArgs = executions.at(-1).task.execution.args as (string | {value: string})[];
+    assert.deepEqual(buildArgs.map(arg => typeof arg === 'string' ? arg : arg.value), ['assembleDebug','--console=plain','--no-daemon']);
   }finally{await f.dispose();}
 });
 test('Expo generation cancellation, trust loss and a newly created native directory prevent task execution',async()=>{
