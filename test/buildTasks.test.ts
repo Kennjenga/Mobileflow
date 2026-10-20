@@ -213,3 +213,28 @@ test('release setup row, details command and release confirmation report signing
     assert.match(lastWarningDetail,/Release signing: debug key/);assert.match(lastWarningDetail,/Google Play rejects/);assert.ok(!lastWarningDetail.includes('s3cret-value'));
   } finally { controller.dispose(); await rm(root,{recursive:true,force:true}); }
 });
+test('release builds check output signatures, and missing tools skip the check without failing the build', async () => {
+  const root = await mkdtemp(join(tmpdir(),'MobileFlow signed release-'));
+  await mkdir(join(root,'app/build/outputs/apk/release'),{recursive:true});
+  await writeFile(join(root,'settings.gradle'),'');await writeFile(join(root,'gradlew'),'#!/bin/sh\nexit 0');await chmod(join(root,'gradlew'),0o755);await writeFile(join(root,'gradlew.bat'),'@exit /b 0');
+  await writeFile(join(root,'app/build.gradle'),'plugins { id "com.android.application" }');
+  const apk=join(root,'app/build/outputs/apk/release/app-release.apk');await writeFile(apk,'fixture, not a real APK');
+  const debugSigned='Verifies\nVerified using v2 scheme (APK Signature Scheme v2): true\nV3.0 Signer: certificate DN: CN=Android Debug, O=Android, C=US\nV3.0 Signer: certificate SHA-256 digest: 1c0087e3938d01fae2ef4647822feae414da64720a2642b6c2424de65fb7a054\n';
+  const calls:string[][]=[];const processes={run:async(_file:string,args:readonly string[])=>{calls.push([...args]);return {stdout:Buffer.from(debugSigned),stderr:Buffer.alloc(0)};}};
+  let toolsAvailable=true;
+  const findTools=async()=>{if(!toolsAvailable)throw new Error('Signature checks need a Java runtime with keytool.');return {java:'/jdk/bin/java',keytool:'/jdk/bin/keytool',apksignerJar:'/sdk/lib/apksigner.jar'};};
+  const lines:string[]=[];const controller=new ProjectBuildController({appendLine:(line:string)=>lines.push(line),show(){}} as any,undefined,processes,findTools);
+  selectedFolder=root;selectedFolders=undefined;projectPicker=undefined;approvals=[];afterApproval=undefined;vscode.workspace.isTrusted=true;vscode.env.remoteName=undefined;
+  try {
+    await controller.select();approval='Build APK';autoExit=0;const noticeCount=notices.length;
+    await controller.build(undefined,'release-apk');
+    assert.deepEqual(calls,[['-jar','/sdk/lib/apksigner.jar','verify','--print-certs','--verbose',apk]]);
+    const row=allRows(controller).find(candidate=>candidate.label==='app-release.apk')!;
+    assert.equal(row.description,'debug key');assert.equal(row.icon,'warning');
+    assert.match(lines.join('\n'),/SHA-256: 1C:00:87/);assert.match(notices.slice(noticeCount).join('\n'),/Warning: debug key\. Google Play will not accept it/);
+    toolsAvailable=false;await controller.build(undefined,'release-apk');
+    assert.equal(calls.length,1);assert.match(lines.join('\n'),/Signature check skipped: Signature checks need a Java runtime/);
+    assert.ok(allRows(controller).some(candidate=>candidate.label==='Build succeeded'));
+    assert.match(notices.at(-1)!,/signature could not be checked/);
+  } finally { autoExit=null;approval=undefined;controller.dispose(); await rm(root,{recursive:true,force:true}); }
+});

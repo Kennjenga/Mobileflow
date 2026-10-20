@@ -203,6 +203,12 @@
         "title": "Check Android Release Setup",
         "category": "MobileFlow",
         "icon": "$(shield)"
+      },
+      {
+        "command": "mobileflow.verifyArtifactSignature",
+        "title": "Verify APK/AAB Signature",
+        "category": "MobileFlow",
+        "icon": "$(verified)"
       }
     ],
     "viewsContainers": {

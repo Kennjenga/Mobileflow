@@ -4,10 +4,11 @@ import { realpath, stat } from 'node:fs/promises';
 import { BuildVariant, BuildProject, detectBuildProject, findBuildApks, planBuild, planExpoAndroidSetup } from './projectBuild';
 import { BuildTaskRunner } from './BuildTaskRunner';
 import { inspectReleaseSetup, releaseReport, releaseSummary, ReleaseSetup } from './releaseSetup';
-import { CommandCancelled } from '../utils/processRunner';
+import { CommandCancelled, ProcessExecutor, ProcessRunner } from '../utils/processRunner';
+import { ArtifactSignature, findSignatureTools, SignatureTools, signatureLabel, signatureReport, verifyArtifact } from './artifactSignature';
 
 interface BuildRow { label: string; description?: string; icon: string; command?: vscode.Command; folder?: string; projectNode?: boolean }
-interface FolderEntry { root: string; project?: BuildProject; release?: ReleaseSetup; status: string; artifacts: string[]; available: boolean }
+interface FolderEntry { root: string; project?: BuildProject; release?: ReleaseSetup; signatures?: Record<string, ArtifactSignature>; status: string; artifacts: string[]; available: boolean }
 export interface ProjectFolderStore { get(): unknown; set(folders: string[]): PromiseLike<void> }
 type FolderTarget = vscode.Uri | BuildRow;
 export class ProjectBuildController implements vscode.TreeDataProvider<BuildRow>, vscode.Disposable {
@@ -20,7 +21,12 @@ export class ProjectBuildController implements vscode.TreeDataProvider<BuildRow>
   private busy = false;
   private stopped = false;
   private cancelled = false;
-  constructor(private readonly output: vscode.OutputChannel, private readonly store?: ProjectFolderStore) {}
+  private readonly ownsProcesses: boolean;
+  private readonly processes: ProcessExecutor & { dispose?: () => void };
+  constructor(private readonly output: vscode.OutputChannel, private readonly store?: ProjectFolderStore, processes?: ProcessExecutor,
+    private readonly findTools: (sdkPath?: string) => Promise<SignatureTools> = findSignatureTools) {
+    this.ownsProcesses = !processes; this.processes = processes ?? new ProcessRunner();
+  }
   private key(root: string): string { return process.platform === 'win32' ? root.toLowerCase() : root; }
   getChildren(parent?: BuildRow): BuildRow[] {
     if (!parent) return [...this.folders.values()].map(entry => ({ label: basename(entry.root), description: `${entry.project?.kind ?? 'APK folder'} · ${entry.status}`, icon: 'folder', folder: entry.root, projectNode: true }));
@@ -42,7 +48,10 @@ export class ProjectBuildController implements vscode.TreeDataProvider<BuildRow>
         : [action(entry.project.needsAndroidSetup ? 'Prepare Android & build APK…' : 'Build APK · Debug', 'play', 'mobileflow.buildProject')]),
       ...(entry.available && entry.project ? [action('Build APK · Release', 'package', 'mobileflow.buildReleaseApk'), action('Build AAB · Release (Google Play)', 'package', 'mobileflow.buildReleaseAab')] : []),
       ...(entry.available && entry.project?.needsAndroidSetup ? [action('Prepare Expo Android project…', 'tools', 'mobileflow.prepareAndroidProject')] : []),
-      ...entry.artifacts.map(file => action(basename(file), 'package', 'mobileflow.revealBuildArtifact', [file])),
+      ...entry.artifacts.map(file => {
+        const signature = entry.signatures?.[file];
+        return { ...action(basename(file), signature && signature.status !== 'release' ? 'warning' : 'package', 'mobileflow.revealBuildArtifact', [file]), description: signature ? signatureLabel(signature) : undefined };
+      }),
       action('Remove from list', 'close', 'mobileflow.removeBuildProject')
     ];
   }
@@ -165,12 +174,18 @@ export class ProjectBuildController implements vscode.TreeDataProvider<BuildRow>
       this.requireLocalTrust(); entry.status = `Building ${buildName}…`; this.changed.fire();
       this.output.appendLine(`\n${new Date().toISOString()} — ${project.kind} Android ${buildName} build\nProject: ${project.root}\nWorking folder: ${plan.directory}\nAndroid SDK: ${plan.env?.ANDROID_HOME ?? 'inherited environment or project configuration'}\nCommand: ${command}\nCompiler output: MobileFlow task terminal.`);
       await this.runner.run(plan); if (this.stopped || this.cancelled) return;
-      entry.artifacts = await findBuildApks(project, variant); if (this.stopped || this.cancelled) return;
+      entry.artifacts = await findBuildApks(project, variant); entry.signatures = undefined; if (this.stopped || this.cancelled) return;
       entry.status = entry.artifacts.length ? 'Build succeeded' : `Build succeeded · locate ${format} in terminal`;
       this.output.appendLine(`Build exited successfully.${entry.artifacts.length ? `\n${format} outputs:\n${entry.artifacts.join('\n')}` : `\nNo ${format} found in conventional app output folders. Check the task terminal for custom module or variant outputs.`}`);
+      if (mode === 'release' && entry.artifacts.length) { entry.status = 'Checking signature…'; this.changed.fire(); await this.checkSignatures(entry); entry.status = 'Build succeeded'; if (this.stopped || this.cancelled) return; }
       if (entry.artifacts.length) {
         const artifact = entry.artifacts[0];
-        void vscode.window.showInformationMessage(`Android ${buildName} build succeeded. ${entry.artifacts.length} ${format} output(s) found. Signing and publication readiness have not been verified.`, `Show ${format}`).then(choice => { if (choice === `Show ${format}` && !this.stopped) void this.reveal(artifact); });
+        const checked: ArtifactSignature[] = Object.values(entry.signatures ?? {});
+        const signing = mode === 'debug' ? 'Debug builds use the debug key.'
+          : !checked.length ? 'The signature could not be checked; see the build output.'
+          : checked.every(signature => signature.status === 'release') ? 'Signed with a release key; see the build output for the SHA-256 fingerprint.'
+          : `Warning: ${[...new Set(checked.filter(signature => signature.status !== 'release').map(signatureLabel))].join(', ')}. Google Play will not accept it.`;
+        void vscode.window.showInformationMessage(`Android ${buildName} build succeeded. ${entry.artifacts.length} ${format} output(s) found. ${signing}`, `Show ${format}`).then(choice => { if (choice === `Show ${format}` && !this.stopped) void this.reveal(artifact); });
       } else void vscode.window.showInformationMessage(`Build succeeded; check the task terminal for ${format} locations.`);
     }, 'Build failed');
   }
@@ -211,6 +226,33 @@ export class ProjectBuildController implements vscode.TreeDataProvider<BuildRow>
     }
     catch (error) { this.report(error); }
   }
+  /** Read-only signature check of built outputs. Missing tools skip the check instead of failing the build. */
+  private async checkSignatures(entry: FolderEntry): Promise<void> {
+    entry.signatures = {};
+    let tools;
+    try { tools = await this.findTools(vscode.workspace.getConfiguration('mobileflow').get<string>('sdkPath')); }
+    catch (error) { this.output.appendLine(`Signature check skipped: ${error instanceof Error ? error.message : String(error)}`); return; }
+    this.output.appendLine('Signature check:');
+    for (const file of entry.artifacts) {
+      if (this.stopped || this.cancelled) return;
+      try { const signature = await verifyArtifact(file, tools, this.processes); entry.signatures[file] = signature; this.output.appendLine(signatureReport(file, signature).join('\n')); }
+      catch (error) { this.output.appendLine(`${file}: signature check failed: ${error instanceof Error ? error.message : String(error)}`); }
+    }
+  }
+  /** Verifies any APK or AAB the user picks. Read-only; it does not need a project or a trusted workspace. */
+  async verifySignature(): Promise<void> {
+    if (this.stopped) return;
+    try {
+      const picked = await vscode.window.showOpenDialog({ canSelectFiles: true, canSelectFolders: false, canSelectMany: false, title: 'Choose an APK or AAB to verify', openLabel: 'Verify signature', filters: { 'Android packages': ['apk', 'aab'] } });
+      const file = picked?.[0]; if (!file || this.stopped) return;
+      if (file.scheme !== 'file') throw new Error('Choose a local APK or AAB file.');
+      const tools = await this.findTools(vscode.workspace.getConfiguration('mobileflow').get<string>('sdkPath'));
+      const signature = await verifyArtifact(file.fsPath, tools, this.processes); if (this.stopped) return;
+      this.output.appendLine(`\nSignature check:\n${signatureReport(file.fsPath, signature).join('\n')}`); this.output.show(true);
+      const message = `${basename(file.fsPath)}: ${signatureLabel(signature)}${signature.sha256 ? ` · SHA-256 ${signature.sha256.slice(0, 23)}…` : ''}`;
+      if (signature.status === 'release') void vscode.window.showInformationMessage(message); else void vscode.window.showWarningMessage(message);
+    } catch (error) { this.report(error); }
+  }
   /** Passive: reads build files only. Failures go to the output channel, never into the tree. */
   private async inspectRelease(project: BuildProject): Promise<ReleaseSetup | undefined> {
     try { return await inspectReleaseSetup(project); }
@@ -238,5 +280,5 @@ export class ProjectBuildController implements vscode.TreeDataProvider<BuildRow>
     const message = error instanceof Error ? error.message : String(error); this.output.appendLine(message); this.output.show(true);
     void vscode.window.showErrorMessage(`MobileFlow build: ${message}`);
   }
-  dispose(): void { this.stopped = true; this.runner.dispose(); this.changed.dispose(); }
+  dispose(): void { this.stopped = true; this.runner.dispose(); if (this.ownsProcesses) this.processes.dispose?.(); this.changed.dispose(); }
 }
