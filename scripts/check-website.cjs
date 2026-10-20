@@ -1,7 +1,7 @@
 const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),assert=require('node:assert/strict');
 const root=path.resolve(__dirname,'..'),site=path.join(root,'website');
 const context={window:{}};vm.runInNewContext(fs.readFileSync(path.join(site,'content.js'),'utf8'),context);
-const snapshotName='progress-20261015-jenga-0.4.0-review.json';
+const snapshotName='progress-20261020-kennbuilds-0.5.0-review.json';
 assert.ok(fs.readFileSync(path.join(site,'app.js'),'utf8').includes(`fetch('${snapshotName}'`),'Website must load the checked progress snapshot');
 const content=context.window.MOBILEFLOW_CONTENT, snapshot=JSON.parse(fs.readFileSync(path.join(site,snapshotName),'utf8'));
 assert.equal(snapshot.schemaVersion,1);assert.equal(snapshot.version,JSON.parse(fs.readFileSync(path.join(root,'package.json'),'utf8')).version);

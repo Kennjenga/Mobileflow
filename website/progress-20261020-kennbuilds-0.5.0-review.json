@@ -1,0 +1,248 @@
+{
+  "schemaVersion": 1,
+  "updated": "2026-10-20",
+  "version": "0.5.0",
+  "repositoryUrl": "https://github.com/Kennjenga/Mobileflow",
+  "recommendation": "Pre-release candidate; Marketplace upload pending Microsoft review, full release sign-off pending",
+  "verification": [
+    {
+      "label": "Automated tests",
+      "count": 155,
+      "date": "2026-10-20",
+      "scope": "158 total on Windows 11; 155 passed, 3 environment-dependent skips. Marketplace check passes all 8 checks."
+    },
+    {
+      "label": "Installed host checks",
+      "count": 23,
+      "date": "2026-10-11",
+      "scope": "Isolated VS Code profile; device-free fixtures; historical summary only, raw evidence unavailable in this checkout"
+    },
+    {
+      "label": "Restart checks",
+      "count": 6,
+      "date": "2026-10-11",
+      "scope": "Installed preview persistence and restart checks; historical summary only, raw evidence unavailable in this checkout"
+    }
+  ],
+  "milestones": [
+    {
+      "id": "foundation",
+      "number": "01",
+      "name": "Device foundation",
+      "status": "PASS",
+      "description": "Android discovery, selection, screenshots, APK installation, confirmed data clearing, Logcat and emulator management."
+    },
+    {
+      "id": "workflows",
+      "number": "02",
+      "name": "Workflow engine",
+      "status": "PASS",
+      "description": "Sequential approved steps, explicit serial targeting, persistence, cancellation and retained run artifacts."
+    },
+    {
+      "id": "builder",
+      "number": "03",
+      "name": "Visual builder",
+      "status": "PASS",
+      "description": "Forms, templates, validation, reorder, save, duplicate and JSON transfer through the existing engine."
+    },
+    {
+      "id": "ios",
+      "number": "04",
+      "name": "iOS foundations",
+      "status": "PREVIEW",
+      "description": "Native Linux discovery and installed-sidebar guards verified. USB recovery remains blocked by a reproduced usbmuxd crash; execution stays disabled."
+    }
+  ],
+  "gates": [
+    {
+      "id": "automated",
+      "title": "Current Windows automated regression",
+      "platform": "Shared",
+      "status": "PASS",
+      "date": "2026-10-20",
+      "detail": "155 of 158 automated tests passed on Windows 11; 3 environment-dependent checks skipped. Includes Marketplace metadata, packaging and local-install guards.",
+      "evidence": "Local npm test run on 2026-10-20; console output only, no stored artifact"
+    },
+    {
+      "id": "package",
+      "title": "Historical installed package and restart",
+      "platform": "Shared",
+      "status": "PENDING",
+      "date": "2026-10-14",
+      "detail": "Historical summary reports 23 installed-host and 6 restart checks, but their raw reports are absent here. Current iOS installed-host checks are listed separately. Only one root-level VSIX is present; preservation of all six historical packages cannot yet be established.",
+      "evidence": "Historical progress.json retained; original preview and restart evidence still required"
+    },
+    {
+      "id": "android-fixture",
+      "title": "Historical physical Android fixture workflows",
+      "platform": "Android",
+      "status": "PENDING",
+      "date": "2026-10-14",
+      "detail": "Historical physical workflow successes are reported in the earlier snapshot; raw verification reports are unavailable in this checkout. They have not been reconfirmed in this assessment.",
+      "evidence": "Historical progress.json retained; raw Android release-validation evidence required"
+    },
+    {
+      "id": "android-unauthorized",
+      "title": "Historical initially unauthorized Android rejection",
+      "platform": "Android",
+      "status": "PENDING",
+      "date": "2026-10-14",
+      "detail": "Earlier summary reports initially unauthorized rejection checks. Raw hardware evidence is unavailable; current fixtures do not establish real authorization loss mid-run.",
+      "evidence": "Historical progress.json retained; raw Android authorization report required"
+    },
+    {
+      "id": "iphone-discovery",
+      "title": "Native Linux iPhone discovery and guards",
+      "platform": "iOS",
+      "status": "PASS",
+      "date": "2026-10-14",
+      "detail": "Isolated official xtool 1.21.0 discovered one real USB iPhone. Identity stayed stable; selection and Android actions were rejected; authorization stayed unknown and execution disabled. Historical Windows/WSL identity evidence remains missing.",
+      "evidence": "artifacts/ios/native-discovery-1.21.0-9XYQPh/results.json and guard-results.json"
+    },
+    {
+      "id": "android-usb",
+      "title": "Android physical USB recovery",
+      "platform": "Android",
+      "status": "BLOCKED",
+      "date": "2026-10-10",
+      "detail": "Monitor did not observe a complete physical disconnect/reconnect cycle. Discovery, explicit reselection, Logcat cleanup and safe workflow interruption remain to be observed.",
+      "evidence": "Saved Android remaining-gates report; coordination gap, no reproduced defect."
+    },
+    {
+      "id": "android-auth-loss",
+      "title": "Android authorization loss during a run",
+      "platform": "Android",
+      "status": "BLOCKED",
+      "date": "2026-10-10",
+      "detail": "Coordinated revocation during an active read-only workflow and recovery were not observed.",
+      "evidence": "Saved Android remaining-gates handoff; initial unauthorized test is separate."
+    },
+    {
+      "id": "iphone-usb",
+      "title": "iPhone packaged-provider USB recovery",
+      "platform": "iOS",
+      "status": "BLOCKED",
+      "date": "2026-10-14",
+      "detail": "Native modules observed physical loss and late same-identity recovery; the initial timed window remains PENDING. Installed-host recovery stopped after usbmuxd aborted with an invalid pointer. The service crash reproduced after one discovery with VS Code closed. Windows ownership evidence remains unavailable.",
+      "evidence": "artifacts/ios/physical-reconnect-linux-VvYORU/cycle-reconciliation.json; artifacts/ios/installed-host-xrkfpz2u/post-cleanup-progress.json"
+    },
+    {
+      "id": "iphone-auth",
+      "title": "Real iPhone authorization errors",
+      "platform": "iOS",
+      "status": "PENDING",
+      "date": "2026-10-14",
+      "detail": "Real discovered-phone unknown-state rejection passed. Real trust or authorization-loss behavior remains unverified, and no trust changes were performed.",
+      "evidence": "Native guard results and installed baseline-results.json; separate live authorization procedure still required"
+    },
+    {
+      "id": "host-qualification",
+      "title": "Native Linux and macOS qualification",
+      "platform": "Shared",
+      "status": "PENDING",
+      "date": "2026-10-14",
+      "detail": "Native Linux discovery, installed sidebar guards and isolated supervisor fixtures passed. Full Linux qualification is blocked by daemon health; native macOS and Windows execution remain unverified.",
+      "evidence": "Current native and installed-host evidence; complete platform qualification matrices still required"
+    },
+    {
+      "id": "install-cancel",
+      "title": "Native Cancel during a real APK install",
+      "platform": "Android",
+      "status": "PENDING",
+      "date": "2026-10-10",
+      "detail": "Token/engine and in-flight ADB cancellation have coverage; native progress Cancel click during a real install remains unverified.",
+      "evidence": "Saved Android release handoff."
+    },
+    {
+      "id": "signoff",
+      "title": "Final release-owner sign-off",
+      "platform": "Shared",
+      "status": "PENDING",
+      "date": "2026-10-14",
+      "detail": "Review remaining gates and risks, then obtain explicit authorization for sign-off. No tags, Marketplace publication or release deployment performed.",
+      "evidence": "Current recommendation: supervised local preview use."
+    },
+    {
+      "id": "iphone-installed-discovery",
+      "title": "Installed VSIX iPhone discovery and sidebar guards",
+      "platform": "iOS",
+      "status": "PASS",
+      "date": "2026-10-14",
+      "detail": "The preserved preview activated in an isolated VS Code profile on Linux, discovered the expected real iPhone, rendered discovery-only state and rejected four Android action adapters. Android enumeration used an empty fixture. This is baseline discovery, not a completed recovery cycle.",
+      "evidence": "artifacts/ios/installed-host-xrkfpz2u/baseline-results.json"
+    },
+    {
+      "id": "iphone-daemon-health",
+      "title": "usbmuxd health after read-only discovery",
+      "platform": "iOS",
+      "status": "FAIL",
+      "date": "2026-10-14",
+      "detail": "usbmuxd 1.1.1 aborted with free(): invalid pointer during installed-host observation, then again within five seconds of a single native discovery with VS Code closed. Discovery returned the correct identity; the daemon health criterion failed. Root cause remains undetermined.",
+      "evidence": "artifacts/ios/installed-host-xrkfpz2u/single-discovery-after-cleanup.json; saved service journals"
+    },
+    {
+      "id": "iphone-supervisor-fixtures",
+      "title": "Isolated Python supervisor probe and shutdown checks",
+      "platform": "iOS",
+      "status": "PASS",
+      "date": "2026-10-14",
+      "detail": "Five private-socket and synthetic-process cases passed: normal output, missing service, failed child, cancellation and descendant cleanup. They confirmed an empty socket preflight and owned-group signals; they do not prove the daemon crash cause or a fix.",
+      "evidence": "artifacts/ios/daemon-crash-investigation-28l5r3vv/fixture-run-ixxechzt/fixture-results.json"
+    },
+    {
+      "id": "iphone-crash-backtrace",
+      "title": "Existing usbmuxd crash backtrace",
+      "platform": "iOS",
+      "status": "BLOCKED",
+      "date": "2026-10-14",
+      "detail": "The existing saved core report is root-owned and unreadable in this session. An authenticated operator must export a backtrace before selecting a fix. No additional cable tests, service restarts or live discovery are needed to obtain that saved evidence.",
+      "evidence": "artifacts/ios/daemon-crash-investigation-28l5r3vv/investigation-summary.json"
+    },
+    {
+      "id": "marketplace-dependencies",
+      "title": "Marketplace packaging dependency security",
+      "platform": "Shared",
+      "status": "PASS",
+      "date": "2026-10-15",
+      "detail": "Pinned local @vscode/vsce 4.0.0 removed the vulnerable transitive chain. Both working-copy and fresh-source npm audits reported zero vulnerabilities. This is a dependency audit, not a full security review.",
+      "evidence": "package-lock.json and fresh-source audit log"
+    },
+    {
+      "id": "marketplace-local-package",
+      "title": "Local review VSIX contents and installed smoke checks",
+      "platform": "Shared",
+      "status": "PASS",
+      "date": "2026-10-15",
+      "detail": "The jenga.mobileflow 0.4.0 review VSIX has the pre-release flag, excludes private evidence and passed six isolated Linux installed-host checks. No live device commands or iOS runtime calls were made. Publisher ownership and submission approval remain separate.",
+      "evidence": "artifacts/jenga-0.4.0-host-_76fgsfj/host-results.json and package-review.json"
+    },
+    {
+      "id": "marketplace-publisher",
+      "title": "Marketplace publisher ownership and identity",
+      "platform": "Shared",
+      "status": "PASS",
+      "date": "2026-10-20",
+      "detail": "Publisher kennbuilds is registered and controlled by the owner (renamed from the proposed jenga ID). The manifest uses kennbuilds.mobileflow; earlier local builds have separate storage, so export workflows before switching.",
+      "evidence": "Marketplace publisher management page; marketplace-review.json; npm run marketplace:check"
+    },
+    {
+      "id": "marketplace-version",
+      "title": "Marketplace numeric pre-release version",
+      "platform": "Shared",
+      "status": "PASS",
+      "date": "2026-10-20",
+      "detail": "Version renumbered to 0.5.0, following the Marketplace convention of odd minor versions for pre-releases. Source and lockfile metadata match, and the package carries the pre-release flag.",
+      "evidence": "marketplace-review.json and npm run marketplace:check"
+    },
+    {
+      "id": "marketplace-publication-review",
+      "title": "Marketplace final listing and submission review",
+      "platform": "Shared",
+      "status": "BLOCKED",
+      "date": "2026-10-20",
+      "detail": "Publication is authorized and all packaging checks pass, but Marketplace uploads are rejected with a \"suspicious content\" error that also affected publisher creation. The issue has been raised with Microsoft support. The VSIX is distributed through GitHub pre-releases meanwhile.",
+      "evidence": "GitHub issue #10"
+    }
+  ]
+}

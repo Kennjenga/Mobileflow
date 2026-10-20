@@ -2,7 +2,7 @@
 
 Android project builds, device automation and visual workflows inside VS Code, with experimental iOS planning.
 
-**Development preview — version `0.4.0`, publisher `kennbuilds`.** These metadata values are owner-approved for the pre-release candidate. Marketplace publisher ownership remains unverified. This is not a stable release or a published Marketplace listing.
+**Development preview — version `0.5.0` (pre-release), publisher `kennbuilds`.** Pre-releases use odd minor versions and stable releases even ones. The `kennbuilds` publisher is registered; until the Marketplace listing is live, install the VSIX from [GitHub Releases](https://github.com/Kennjenga/Mobileflow/releases). This is not a stable release. The Marketplace listing page is [marketplace/README.md](marketplace/README.md).
 
 ## What MobileFlow does
 
@@ -128,7 +128,7 @@ An earlier Marketplace review recorded **107 passed tests with one Windows-only 
 
 Full native Windows/Linux/macOS qualification, Android hardware recovery and active authorization-loss handling, iPhone authorization-error handling and final release sign-off remain incomplete. Historical reports of 101 preview tests, 23 installed-host checks, 6 restart checks and Windows/WSL discovery are not reconfirmed here because their original raw evidence is missing. Only one original VSIX is available in this checkout; preservation of all six historical packages cannot yet be established.
 
-The current reviewed hardware snapshot is [the dated Marketplace and hardware assessment](website/progress-20261015-jenga-0.4.0-review.json). It preserves PASS, FAIL, PENDING and BLOCKED separately. Raw device identities, crash reports, profiles and hardware evidence stay excluded from both Git and extension packages.
+The current reviewed hardware snapshot is [the dated Marketplace and hardware assessment](website/progress-20261020-kennbuilds-0.5.0-review.json). It preserves PASS, FAIL, PENDING and BLOCKED separately. Raw device identities, crash reports, profiles and hardware evidence stay excluded from both Git and extension packages.
 
 ## Development and local documentation
 
