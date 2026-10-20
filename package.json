@@ -2,7 +2,7 @@
   "name": "mobileflow",
   "displayName": "MobileFlow",
   "description": "Android project builds, device automation and experimental iOS workflow planning for VS Code.",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "publisher": "kennbuilds",
   "license": "MIT",
   "repository": {
