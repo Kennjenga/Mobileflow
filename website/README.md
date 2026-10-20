@@ -19,7 +19,9 @@ The server binds only to `127.0.0.1` and serves only this folder. Password prote
 
 - `content.js`: reviewed knowledge-base articles and illustrative workflow presets.
 - `progress.json`: preserved historical sanitized snapshot. Its reported physical and installed-host counts require the original raw evidence before reconfirmation.
-- `progress-20261015-jenga-0.4.0-review.json`: current reviewed snapshot loaded by the dashboard, with native iPhone results, the observed daemon failure and remaining gates. Preserve earlier snapshots when adding a versioned assessment; update the fetch in `app.js` and the snapshot checked by `scripts/check-website.cjs` together. Statuses are not live device monitoring, and a failed daemon health check does not change the release version or recommendation.
+- `progress-20261020-kennbuilds-0.5.1-review.json`: current reviewed snapshot loaded by the dashboard, with the 0.5.1 remediation for Marketplace review.
+- `progress-20261020-kennbuilds-0.5.0-review.json`: earlier snapshot with the kennbuilds publisher, 0.5.0 version and first Marketplace upload status.
+- `progress-20261015-jenga-0.4.0-review.json`: earlier snapshot with native iPhone results, the observed daemon failure and remaining gates. Preserve earlier snapshots when adding a versioned assessment; update the fetch in `app.js` and the snapshot checked by `scripts/check-website.cjs` together. Statuses are not live device monitoring, and a failed daemon health check does not change the release version or recommendation.
 - Dashboard notes: stored only in this browser under `mobileflow-planning-v1`. Export/import transfers a validated planning-note file; it cannot alter verified gates. Another browser or computer does not automatically see these notes. Clearing browser storage loses unexported notes.
 
 The interactive landing-page workflow is an illustration. It does not run devices. Actual workflows execute through the VS Code extension with native target confirmation.

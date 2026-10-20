@@ -62,6 +62,10 @@ Search **MobileFlow** in Settings. If the Android SDK isn't found automatically 
 
 Coming next: release signing and version management, iOS builds and deployment, and automated publishing to Google Play and the App Store. Follow progress on [GitHub](https://github.com/Kennjenga/Mobileflow/issues/18).
 
+## Privacy
+
+MobileFlow collects no telemetry or personal data and makes no network requests of its own. It runs the Android tools you have installed (such as `adb`, the emulator and your project's Gradle wrapper) on your machine, only when you start an action. Screenshots, logs and workflow files stay in local VS Code storage.
+
 ## Feedback
 
 Report bugs and request features at [GitHub Issues](https://github.com/Kennjenga/Mobileflow/issues). MobileFlow is open source under the MIT license.

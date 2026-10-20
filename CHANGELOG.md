@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.5.1 (pre-release)
+
+- Removed automatic centering of the Android emulator window on Windows. It relied on a PowerShell helper that called Windows window APIs. Emulators still launch normally; position the window yourself if needed.
+- Added a Privacy section to the listing: MobileFlow collects no data and makes no network requests of its own.
+
+## 0.5.0 (pre-release)
+
+- First Marketplace pre-release candidate, published as `kennbuilds.mobileflow`. Earlier local builds used `jenga.mobileflow` or `mobileflow-local.mobileflow`. Export saved workflows before switching, because each ID has its own storage.
+- Pre-releases now use odd minor versions (0.5.x) and stable releases even ones, following the Marketplace convention.
+- New extension icon and a user-focused Marketplace listing page.
+- Includes everything from 0.4.0-preview.1 below.
+
 ## 0.4.0-preview.1 (local preview)
 
 - Optional xtool 1.21.0 USB discovery with machine-scoped settings, discovery-only iPhone entries and explicit authorization-unknown status. Windows uses a dedicated WSL distribution; iOS remains disabled by default.

@@ -1,7 +1,6 @@
 import { ChildProcess } from 'node:child_process';
 import { checkCancelled, CommandCancelled, ProcessExecutor } from '../../utils/processRunner';
 import { ToolResolver } from './toolResolver';
-import { centerEmulatorWindow } from '../../utils/emulatorWindow';
 
 export interface Emulator { name: string }
 export class EmulatorManager {
@@ -22,9 +21,6 @@ export class EmulatorManager {
     checkCancelled(signal);
     await new Promise<void>((resolve, reject) => {
       const child = this.stream(file, ['-avd', name]);
-      if (child.pid && process.platform === 'win32') {
-        void centerEmulatorWindow(this.runner, child.pid).catch(error => onOutput(`Unable to center emulator window: ${error instanceof Error ? error.message : String(error)}\n`));
-      }
       let detail = '';
       let started = false;
       const collect = (data: Buffer | string) => { const text = data.toString(); detail = (detail + text).slice(-16_384); onOutput(text); };
