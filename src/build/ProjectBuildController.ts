@@ -3,10 +3,11 @@ import { basename, isAbsolute } from 'node:path';
 import { realpath, stat } from 'node:fs/promises';
 import { BuildVariant, BuildProject, detectBuildProject, findBuildApks, planBuild, planExpoAndroidSetup } from './projectBuild';
 import { BuildTaskRunner } from './BuildTaskRunner';
+import { inspectReleaseSetup, releaseReport, releaseSummary, ReleaseSetup } from './releaseSetup';
 import { CommandCancelled } from '../utils/processRunner';
 
 interface BuildRow { label: string; description?: string; icon: string; command?: vscode.Command; folder?: string; projectNode?: boolean }
-interface FolderEntry { root: string; project?: BuildProject; status: string; artifacts: string[]; available: boolean }
+interface FolderEntry { root: string; project?: BuildProject; release?: ReleaseSetup; status: string; artifacts: string[]; available: boolean }
 export interface ProjectFolderStore { get(): unknown; set(folders: string[]): PromiseLike<void> }
 type FolderTarget = vscode.Uri | BuildRow;
 export class ProjectBuildController implements vscode.TreeDataProvider<BuildRow>, vscode.Disposable {
@@ -29,8 +30,10 @@ export class ProjectBuildController implements vscode.TreeDataProvider<BuildRow>
     const action = (label: string, icon: string, command: string, args: unknown[] = [target]): BuildRow => ({ label, icon, folder: entry.root, command: { command, title: label, arguments: args } });
     if (this.busy) return [{ label: entry.status, icon: this.active === entry ? 'loading~spin' : 'info', folder: entry.root },
       ...(this.active === entry ? [action('Cancel build', 'debug-stop', 'mobileflow.cancelProjectBuild', [])] : [{label:'Another project operation is in progress',icon:'info'}])];
+    const release = entry.available && entry.project ? entry.release : undefined;
     return [
       { label: entry.status, icon: 'info', folder: entry.root },
+      ...(release ? [action(releaseSummary(release), release.signing === 'release-key' && !release.problems.length ? 'pass' : 'warning', 'mobileflow.showReleaseSetup')] : []),
       action('Install APK file…', 'file', 'mobileflow.installApk', []),
       ...(entry.available ? [action('Install APK from this folder…', 'package', 'mobileflow.installApkFromFolder')] : []),
       action('Install APK from another folder…', 'folder-opened', 'mobileflow.installApkFromFolder', []),
@@ -67,6 +70,7 @@ export class ProjectBuildController implements vscode.TreeDataProvider<BuildRow>
     catch { return entry; }
     try { entry.project = await detectBuildProject(entry.root); }
     catch (error) { this.output.appendLine(`Build detection for ${entry.root}: ${error instanceof Error ? error.message : String(error)}\nExisting APK installation is still available.`); }
+    if (entry.project) entry.release = await this.inspectRelease(entry.project);
     entry.status = entry.project?.needsAndroidSetup ? 'Android setup required' : entry.project ? 'Ready to build or install' : 'Ready to find and install existing APKs';
     return entry;
   }
@@ -153,8 +157,10 @@ export class ProjectBuildController implements vscode.TreeDataProvider<BuildRow>
       const button = `Build ${format}`;
       const sdkPath = vscode.workspace.getConfiguration('mobileflow').get<string>('sdkPath');
       const plan = await planBuild(project, process.platform, process.env, sdkPath, variant), command = [plan.command, ...plan.args].join(' ');
+      entry.release = await this.inspectRelease(project); this.changed.fire();
+      const signing = entry.release ? releaseReport(entry.release).filter(line => !line.startsWith('Version:')).join('\n') : 'Release signing could not be inspected.';
       const decision = await vscode.window.showWarningMessage(`Build ${project.kind} Android ${buildName}?`, { modal: true,
-        detail: `Project: ${project.root}\nWorking folder: ${plan.directory}\nAndroid SDK: ${plan.env?.ANDROID_HOME ?? 'inherited environment or project configuration'}\nCommand: ${command}\n\nOnly continue if you trust this folder and its build scripts. The build executes project and dependency code, writes build outputs and may download Gradle/SDK dependencies. MobileFlow does not install global tools or install, launch or clear apps on devices.${mode === 'release' ? '\nRelease builds use the project’s existing signing configuration. MobileFlow does not create signing keys or verify signing. An AAB cannot be installed directly on a device. Nothing is uploaded or published.' : ''}${(mode === 'debug' && (project.kind === 'React Native' || project.kind === 'Expo')) ? '\nReact Native debug apps normally require Metro when launched. Metro is not started by this build.' : ''}` }, button);
+        detail: `Project: ${project.root}\nWorking folder: ${plan.directory}\nAndroid SDK: ${plan.env?.ANDROID_HOME ?? 'inherited environment or project configuration'}\nCommand: ${command}\n\nOnly continue if you trust this folder and its build scripts. The build executes project and dependency code, writes build outputs and may download Gradle/SDK dependencies. MobileFlow does not install global tools or install, launch or clear apps on devices.${mode === 'release' ? '\nRelease builds use the project’s existing signing configuration:\n' + signing + '\nMobileFlow does not create signing keys or verify the built file’s signature. An AAB cannot be installed directly on a device. Nothing is uploaded or published.' : ''}${(mode === 'debug' && (project.kind === 'React Native' || project.kind === 'Expo')) ? '\nReact Native debug apps normally require Metro when launched. Metro is not started by this build.' : ''}` }, button);
       if (decision !== button || this.stopped || this.cancelled) return;
       this.requireLocalTrust(); entry.status = `Building ${buildName}…`; this.changed.fire();
       this.output.appendLine(`\n${new Date().toISOString()} — ${project.kind} Android ${buildName} build\nProject: ${project.root}\nWorking folder: ${plan.directory}\nAndroid SDK: ${plan.env?.ANDROID_HOME ?? 'inherited environment or project configuration'}\nCommand: ${command}\nCompiler output: MobileFlow task terminal.`);
@@ -191,7 +197,7 @@ export class ProjectBuildController implements vscode.TreeDataProvider<BuildRow>
       const project = await detectBuildProject(entry.root); entry.project = project;
       if (!project.needsAndroidSetup) { entry.status = 'Android project already ready'; return; }
       const prepared = await this.generateAndroid(entry, project);
-      if (prepared) { entry.project = prepared; entry.status = 'Android project ready'; }
+      if (prepared) { entry.project = prepared; entry.release = await this.inspectRelease(prepared); entry.status = 'Android project ready'; }
       else entry.status = 'Android setup required';
     }, 'Android setup failed');
   }
@@ -204,6 +210,22 @@ export class ProjectBuildController implements vscode.TreeDataProvider<BuildRow>
       this.folders.delete(this.key(entry.root)); await this.persist(); this.changed.fire();
     }
     catch (error) { this.report(error); }
+  }
+  /** Passive: reads build files only. Failures go to the output channel, never into the tree. */
+  private async inspectRelease(project: BuildProject): Promise<ReleaseSetup | undefined> {
+    try { return await inspectReleaseSetup(project); }
+    catch (error) { this.output.appendLine(`Release setup for ${project.root}: ${error instanceof Error ? error.message : String(error)}`); }
+  }
+  async showReleaseSetup(target?: FolderTarget): Promise<void> {
+    await this.restore(); if (this.stopped) return;
+    if (this.busy) { void vscode.window.showInformationMessage('Finish or cancel the current operation before checking release setup.'); return; }
+    try {
+      const entry = await this.resolveTarget(target); if (!entry || this.stopped) return;
+      if (!entry.project) throw new Error('Release setup applies to an app project root. This folder only offers existing APKs.');
+      entry.release = await inspectReleaseSetup(entry.project); this.changed.fire();
+      this.output.appendLine(`\nRelease setup for ${entry.root} (${entry.project.kind}):\n${releaseReport(entry.release).join('\n')}\nNothing was changed. Passwords and key material are never shown.`);
+      this.output.show(true);
+    } catch (error) { this.report(error); }
   }
   cancel(): void { if (this.busy) { this.cancelled = true; this.runner.cancel(); } }
   showOutput(): void { this.output.show(true); }

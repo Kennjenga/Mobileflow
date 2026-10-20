@@ -197,6 +197,12 @@
         "title": "Build Android Release AAB",
         "category": "MobileFlow",
         "icon": "$(package)"
+      },
+      {
+        "command": "mobileflow.showReleaseSetup",
+        "title": "Check Android Release Setup",
+        "category": "MobileFlow",
+        "icon": "$(shield)"
       }
     ],
     "viewsContainers": {
