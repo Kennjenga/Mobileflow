@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Release readiness check (#11): each project shows its version, versionCode and release signing status (release key, debug key, unsigned or not generated), with issues such as debug-signed release builds or missing `key.properties` and keystore files. Available in the Build Projects tree, through **MobileFlow: Check Android Release Setup**, and in the release-build confirmation. Read-only; passwords are never shown.
+- Signature verification (#11): release builds now check each APK (`apksigner`) and AAB (`keytool`) and show release key, debug key, unsigned or invalid, with the certificate SHA-256 fingerprint. **MobileFlow: Verify APK/AAB Signature** checks any file. Missing Java or Build-Tools skips the check without failing the build.
 
 ## 0.5.1 (pre-release)
 

@@ -9,6 +9,7 @@ Build Android apps, manage devices and emulators, and run repeatable device work
 - **Build Android apps from any folder.** Detects Flutter, Expo, React Native and native Android projects and builds a debug APK, release APK or release AAB (Google Play). You review the folder and exact command before anything runs.
 - **Devices and emulators.** Discover connected Android devices and running emulators, choose the active device, launch or stop emulators, and capture screenshots.
 - **Release readiness.** Each project shows its version and whether release builds are signed with a release key, the debug key or not at all, with the issues Google Play would reject. Run **MobileFlow: Check Android Release Setup** for details. Passwords are never shown.
+- **Signature check.** After a release build, MobileFlow verifies each APK or AAB and shows whether it's signed with a release key, the debug key or not at all, plus the certificate's SHA-256 fingerprint (the same one Play Console shows). **MobileFlow: Verify APK/AAB Signature** checks any file. This needs a JDK and the Android SDK Build-Tools.
 - **Install and launch.** Install an APK straight from a build output folder. MobileFlow reads the app ID and launcher activity from the APK, so you don't have to type them.
 - **Logcat.** Stream device logs into a dedicated output channel.
 - **Visual workflow builder.** Chain steps such as install, launch, stop, device info, screenshot and recent logs into a workflow, then save, duplicate, import or export it as JSON.
