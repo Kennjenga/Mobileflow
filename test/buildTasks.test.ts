@@ -238,3 +238,30 @@ test('release builds check output signatures, and missing tools skip the check w
     assert.match(notices.at(-1)!,/signature could not be checked/);
   } finally { autoExit=null;approval=undefined;controller.dispose(); await rm(root,{recursive:true,force:true}); }
 });
+test('release history blocks versionCode reuse and Bump version updates only the version lines', async () => {
+  const root = await mkdtemp(join(tmpdir(),'MobileFlow version history-'));
+  await mkdir(join(root,'app/build/outputs/apk/release'),{recursive:true});
+  await writeFile(join(root,'settings.gradle'),'');await writeFile(join(root,'gradlew'),'#!/bin/sh\nexit 0');await chmod(join(root,'gradlew'),0o755);await writeFile(join(root,'gradlew.bat'),'@exit /b 0');
+  const script='plugins { id "com.android.application" }\nandroid {\n  defaultConfig {\n    versionCode 9\n    versionName "1.4"\n  }\n}\n';
+  await writeFile(join(root,'app/build.gradle'),script);await writeFile(join(root,'app/build/outputs/apk/release/app-release.apk'),'fixture');
+  let saved:unknown;const history={get:()=>saved,set:async(value:unknown)=>{saved=value;}};
+  const findTools=async()=>{throw new Error('no tools in this test');};
+  const controller=new ProjectBuildController({appendLine(){},show(){}} as any,undefined,{run:async()=>({stdout:Buffer.alloc(0),stderr:Buffer.alloc(0)})},findTools,history);
+  selectedFolder=root;selectedFolders=undefined;approvals=[];afterApproval=undefined;vscode.workspace.isTrusted=true;vscode.env.remoteName=undefined;
+  try {
+    await controller.select();approval='Build APK';autoExit=0;
+    await controller.build(undefined,'release-apk');
+    const record=Object.values(saved as Record<string,any>)[0];assert.equal(record.versionCode,9);assert.equal(record.versionName,'1.4');
+    assert.ok(!/is not higher than/.test(lastWarningDetail));
+    await controller.build(undefined,'release-apk');assert.match(lastWarningDetail,/versionCode 9 is not higher than 9, which a release build already used/);
+
+    projectPicker=items=>{assert.deepEqual(items.map(item=>`${item.label} ${item.description}`),['Build number only 1.4 (10)','Patch 1.4.1 (10)','Minor 1.5.0 (10)','Major 2.0.0 (10)']);return items.find(item=>item.bump==='patch');};
+    approval=undefined;await controller.bumpVersion();assert.equal(await readFile(join(root,'app/build.gradle'),'utf8'),script);
+    approval='Update version';await controller.bumpVersion();
+    assert.equal(await readFile(join(root,'app/build.gradle'),'utf8'),script.replace('versionCode 9','versionCode 10').replace('"1.4"','"1.4.1"'));
+    assert.match(lastWarningDetail,/From: 1\.4 \(9\)\nTo: 1\.4\.1 \(10\)/);assert.match(lastWarningDetail,/Highest versionCode built for release here: 9/);
+    assert.ok(allRows(controller).some(candidate=>candidate.label.startsWith('Release 1.4.1 (10)')));
+    approval='Build APK';await controller.build(undefined,'release-apk');assert.ok(!/is not higher than/.test(lastWarningDetail));
+    assert.equal(Object.values(saved as Record<string,any>)[0].versionCode,10);
+  } finally { projectPicker=undefined;autoExit=null;approval=undefined;controller.dispose(); await rm(root,{recursive:true,force:true}); }
+});
