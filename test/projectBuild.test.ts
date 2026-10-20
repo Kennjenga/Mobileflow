@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp as createTempDirectory, realpath, mkdir, writeFile, rm, chmod } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { detectBuildProject, findBuildApks, planBuild, planExpoAndroidSetup } from '../src/build/projectBuild';
+import { detectBuildProject, findBuildApks, planBuild, planExpoAndroidSetup, planFlutterGradleRelease } from '../src/build/projectBuild';
 // Production inspection canonicalizes project and SDK paths. Keep fixture
 // expectations identical across macOS aliases and Windows short-name paths.
 async function mkdtemp(prefix: string): Promise<string> { return realpath(await createTempDirectory(prefix)); }
@@ -146,4 +146,25 @@ test('release APK and AAB plans are distinct and only matching format/variant ou
   assert.deepEqual(plan.args,['build','appbundle','--release','--no-pub']);
   await f.put('build/app/outputs/bundle/release/app-release.aab');assert.equal((await findBuildApks(flutter,'release-aab')).length,1);
  }finally{await f.dispose();}
+});
+test('keyed Flutter releases plan the Android Gradle wrapper and find outputs in Gradle folders', async () => {
+  const f = await fixture();
+  try {
+    await f.gradle('android/'); await f.put('pubspec.yaml', 'name: app\nversion: 1.0.0+1\ndependencies:\n  flutter:\n    sdk: flutter\n');
+    const flutter = await detectBuildProject(f.root);
+    await assert.rejects(planFlutterGradleRelease(flutter, 'release-apk', 'linux'), /flutter pub get/);
+    await f.put('.dart_tool/package_config.json', '{}');
+    await assert.rejects(planFlutterGradleRelease(flutter, 'release-apk', 'linux'), /local\.properties does not record the Flutter SDK/);
+    await f.put('android/local.properties', 'sdk.dir=/sdk\nflutter.sdk=/flutter\n');
+    const apk = await planFlutterGradleRelease(flutter, 'release-apk', 'linux');
+    assert.equal(apk.directory, join(f.root, 'android')); assert.equal(apk.command, join(f.root, 'android', 'gradlew'));
+    assert.deepEqual(apk.args, ['assembleRelease', '--console=plain', '--no-daemon']); assert.equal(apk.shell, false);
+    const aab = await planFlutterGradleRelease(flutter, 'release-aab', 'win32');
+    assert.equal(aab.command, '.\\gradlew.bat'); assert.equal(aab.shell, true); assert.deepEqual(aab.args, ['bundleRelease', '--console=plain', '--no-daemon']);
+    await assert.rejects(planFlutterGradleRelease(flutter, 'debug-apk', 'linux'), /only used for release/);
+    await f.put('build/app/outputs/apk/release/app-release.apk', 'gradle output');
+    await f.put('build/app/outputs/flutter-apk/app-release.apk', 'flutter copy');
+    assert.deepEqual(await findBuildApks(flutter, 'release-apk', true), [join(f.root, 'build/app/outputs/apk/release/app-release.apk')]);
+    assert.deepEqual(await findBuildApks(flutter, 'release-apk'), [join(f.root, 'build/app/outputs/flutter-apk/app-release.apk')]);
+  } finally { await f.dispose(); }
 });

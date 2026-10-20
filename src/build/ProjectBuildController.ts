@@ -1,15 +1,20 @@
 import * as vscode from 'vscode';
-import { basename, isAbsolute } from 'node:path';
+import { basename, isAbsolute, join, relative } from 'node:path';
+import { homedir } from 'node:os';
 import { readFile, realpath, stat, writeFile } from 'node:fs/promises';
-import { BuildVariant, BuildProject, detectBuildProject, findBuildApks, planBuild, planExpoAndroidSetup } from './projectBuild';
+import { BuildVariant, BuildProject, detectBuildProject, findBuildApks, planBuild, planExpoAndroidSetup, planFlutterGradleRelease } from './projectBuild';
 import { BuildTaskRunner } from './BuildTaskRunner';
 import { inspectReleaseSetup, releaseReport, releaseSummary, ReleaseSetup } from './releaseSetup';
 import { BumpKind, bumpVersionName, planVersionBump, ReleaseRecord, reuseWarning } from './versionBump';
 import { CommandCancelled, ProcessExecutor, ProcessRunner } from '../utils/processRunner';
 import { ArtifactSignature, findSignatureTools, SignatureTools, signatureLabel, signatureReport, verifyArtifact } from './artifactSignature';
+import { createUploadKeystore, deleteSigningProfile, injectedSigningEnv, inspectKeystore, loadSigningProfile, saveSigningProfile, SecretStore, SigningProfile } from './signingProfile';
 
 interface BuildRow { label: string; description?: string; icon: string; command?: vscode.Command; folder?: string; projectNode?: boolean }
-interface FolderEntry { root: string; project?: BuildProject; release?: ReleaseSetup; signatures?: Record<string, ArtifactSignature>; status: string; artifacts: string[]; available: boolean }
+interface UploadKeySummary { alias: string; sha256: string; storeFile: string }
+/** Only non-secret fields reach the tree. */
+const summarize = (profile?: SigningProfile): UploadKeySummary | undefined => profile && { alias: profile.alias, sha256: profile.sha256, storeFile: profile.storeFile };
+interface FolderEntry { root: string; project?: BuildProject; release?: ReleaseSetup; uploadKey?: UploadKeySummary; signatures?: Record<string, ArtifactSignature>; status: string; artifacts: string[]; available: boolean }
 export interface ProjectFolderStore { get(): unknown; set(folders: string[]): PromiseLike<void> }
 export interface ReleaseHistoryStore { get(): unknown; set(history: Record<string, ReleaseRecord>): PromiseLike<void> }
 type FolderTarget = vscode.Uri | BuildRow;
@@ -26,7 +31,8 @@ export class ProjectBuildController implements vscode.TreeDataProvider<BuildRow>
   private readonly ownsProcesses: boolean;
   private readonly processes: ProcessExecutor & { dispose?: () => void };
   constructor(private readonly output: vscode.OutputChannel, private readonly store?: ProjectFolderStore, processes?: ProcessExecutor,
-    private readonly findTools: (sdkPath?: string) => Promise<SignatureTools> = findSignatureTools, private readonly history?: ReleaseHistoryStore) {
+    private readonly findTools: (sdkPath?: string) => Promise<SignatureTools> = findSignatureTools, private readonly history?: ReleaseHistoryStore,
+    private readonly secrets?: SecretStore) {
     this.ownsProcesses = !processes; this.processes = processes ?? new ProcessRunner();
   }
   private key(root: string): string { return process.platform === 'win32' ? root.toLowerCase() : root; }
@@ -42,6 +48,9 @@ export class ProjectBuildController implements vscode.TreeDataProvider<BuildRow>
     return [
       { label: entry.status, icon: 'info', folder: entry.root },
       ...(release ? [action(releaseSummary(release), release.signing === 'release-key' && !release.problems.length ? 'pass' : 'warning', 'mobileflow.showReleaseSetup')] : []),
+      ...(entry.available && entry.project && this.secrets ? [entry.uploadKey
+        ? action(`Upload key: ${entry.uploadKey.alias} · SHA-256 ${entry.uploadKey.sha256.slice(0, 11)}…`, 'key', 'mobileflow.setUpSigning')
+        : action('Set up release signing…', 'key', 'mobileflow.setUpSigning')] : []),
       action('Install APK file…', 'file', 'mobileflow.installApk', []),
       ...(entry.available ? [action('Install APK from this folder…', 'package', 'mobileflow.installApkFromFolder')] : []),
       action('Install APK from another folder…', 'folder-opened', 'mobileflow.installApkFromFolder', []),
@@ -81,7 +90,7 @@ export class ProjectBuildController implements vscode.TreeDataProvider<BuildRow>
     catch { return entry; }
     try { entry.project = await detectBuildProject(entry.root); }
     catch (error) { this.output.appendLine(`Build detection for ${entry.root}: ${error instanceof Error ? error.message : String(error)}\nExisting APK installation is still available.`); }
-    if (entry.project) entry.release = await this.inspectRelease(entry.project);
+    if (entry.project) { entry.release = await this.inspectRelease(entry.project); entry.uploadKey = summarize(await this.signingProfile(entry.root)); }
     entry.status = entry.project?.needsAndroidSetup ? 'Android setup required' : entry.project ? 'Ready to build or install' : 'Ready to find and install existing APKs';
     return entry;
   }
@@ -167,21 +176,31 @@ export class ProjectBuildController implements vscode.TreeDataProvider<BuildRow>
       const buildName = `${mode} ${format}`;
       const button = `Build ${format}`;
       const sdkPath = vscode.workspace.getConfiguration('mobileflow').get<string>('sdkPath');
-      const plan = await planBuild(project, process.platform, process.env, sdkPath, variant), command = [plan.command, ...plan.args].join(' ');
+      const profile = mode === 'release' ? await this.signingProfile(project.root) : undefined;
+      if (profile && !await stat(profile.storeFile).then(file => file.isFile(), () => false)) throw new Error(`The upload keystore for this project was not found: ${profile.storeFile}. Choose Set up release signing… to select it again.`);
+      // `flutter build` does not forward injected signing to Gradle, so keyed Flutter releases run the Gradle wrapper.
+      const viaGradle = !!profile && project.kind === 'Flutter';
+      const plan = viaGradle ? await planFlutterGradleRelease(project, variant, process.platform, sdkPath) : await planBuild(project, process.platform, process.env, sdkPath, variant);
+      const command = [plan.command, ...plan.args].join(' ');
       entry.release = await this.inspectRelease(project); this.changed.fire();
       const reused = mode === 'release' ? reuseWarning(entry.release?.versionCode, this.releaseHistory(project.root)) : undefined;
-      const signing = (entry.release ? releaseReport(entry.release).filter(line => !line.startsWith('Version:')).join('\n') : 'Release signing could not be inspected.') + (reused ? `\nWarning: ${reused}` : '');
+      // Passwords travel only in the task environment; the command line and logs show none of them.
+      if (profile) plan.env = { ...plan.env, ...injectedSigningEnv(profile) };
+      const signing = (profile
+        ? `Upload key from MobileFlow: "${profile.alias}" in ${profile.storeFile}\nCertificate SHA-256: ${profile.sha256}\nIt overrides the project’s signingConfig for this build only. Passwords are passed through the task environment and are not shown.`
+        : 'Release builds use the project’s existing signing configuration:\n' + (entry.release ? releaseReport(entry.release).filter(line => !line.startsWith('Version:')).join('\n') : 'Release signing could not be inspected.'))
+        + (reused ? `\nWarning: ${reused}` : '');
       const decision = await vscode.window.showWarningMessage(`Build ${project.kind} Android ${buildName}?`, { modal: true,
-        detail: `Project: ${project.root}\nWorking folder: ${plan.directory}\nAndroid SDK: ${plan.env?.ANDROID_HOME ?? 'inherited environment or project configuration'}\nCommand: ${command}\n\nOnly continue if you trust this folder and its build scripts. The build executes project and dependency code, writes build outputs and may download Gradle/SDK dependencies. MobileFlow does not install global tools or install, launch or clear apps on devices.${mode === 'release' ? '\nRelease builds use the project’s existing signing configuration:\n' + signing + '\nMobileFlow does not create signing keys or verify the built file’s signature. An AAB cannot be installed directly on a device. Nothing is uploaded or published.' : ''}${(mode === 'debug' && (project.kind === 'React Native' || project.kind === 'Expo')) ? '\nReact Native debug apps normally require Metro when launched. Metro is not started by this build.' : ''}` }, button);
+        detail: `Project: ${project.root}\nWorking folder: ${plan.directory}\nAndroid SDK: ${plan.env?.ANDROID_HOME ?? 'inherited environment or project configuration'}\nCommand: ${command}\n\nOnly continue if you trust this folder and its build scripts. The build executes project and dependency code, writes build outputs and may download Gradle/SDK dependencies. MobileFlow does not install global tools or install, launch or clear apps on devices.${mode === 'release' ? '\n' + signing + '\nThe signature of each output is checked after the build. An AAB cannot be installed directly on a device. Nothing is uploaded or published.' : ''}${(mode === 'debug' && (project.kind === 'React Native' || project.kind === 'Expo')) ? '\nReact Native debug apps normally require Metro when launched. Metro is not started by this build.' : ''}` }, button);
       if (decision !== button || this.stopped || this.cancelled) return;
       this.requireLocalTrust(); entry.status = `Building ${buildName}…`; this.changed.fire();
       this.output.appendLine(`\n${new Date().toISOString()} — ${project.kind} Android ${buildName} build\nProject: ${project.root}\nWorking folder: ${plan.directory}\nAndroid SDK: ${plan.env?.ANDROID_HOME ?? 'inherited environment or project configuration'}\nCommand: ${command}\nCompiler output: MobileFlow task terminal.`);
       await this.runner.run(plan); if (this.stopped || this.cancelled) return;
       if (mode === 'release') await this.recordRelease(project.root, entry.release);
-      entry.artifacts = await findBuildApks(project, variant); entry.signatures = undefined; if (this.stopped || this.cancelled) return;
+      entry.artifacts = await findBuildApks(project, variant, viaGradle); entry.signatures = undefined; if (this.stopped || this.cancelled) return;
       entry.status = entry.artifacts.length ? 'Build succeeded' : `Build succeeded · locate ${format} in terminal`;
       this.output.appendLine(`Build exited successfully.${entry.artifacts.length ? `\n${format} outputs:\n${entry.artifacts.join('\n')}` : `\nNo ${format} found in conventional app output folders. Check the task terminal for custom module or variant outputs.`}`);
-      if (mode === 'release' && entry.artifacts.length) { entry.status = 'Checking signature…'; this.changed.fire(); await this.checkSignatures(entry); entry.status = 'Build succeeded'; if (this.stopped || this.cancelled) return; }
+      if (mode === 'release' && entry.artifacts.length) { entry.status = 'Checking signature…'; this.changed.fire(); await this.checkSignatures(entry, profile?.sha256); entry.status = 'Build succeeded'; if (this.stopped || this.cancelled) return; }
       if (entry.artifacts.length) {
         const artifact = entry.artifacts[0];
         const checked: ArtifactSignature[] = Object.values(entry.signatures ?? {});
@@ -271,7 +290,7 @@ export class ProjectBuildController implements vscode.TreeDataProvider<BuildRow>
     }, 'Version update failed');
   }
   /** Read-only signature check of built outputs. Missing tools skip the check instead of failing the build. */
-  private async checkSignatures(entry: FolderEntry): Promise<void> {
+  private async checkSignatures(entry: FolderEntry, expectedSha256?: string): Promise<void> {
     entry.signatures = {};
     let tools;
     try { tools = await this.findTools(vscode.workspace.getConfiguration('mobileflow').get<string>('sdkPath')); }
@@ -279,9 +298,84 @@ export class ProjectBuildController implements vscode.TreeDataProvider<BuildRow>
     this.output.appendLine('Signature check:');
     for (const file of entry.artifacts) {
       if (this.stopped || this.cancelled) return;
-      try { const signature = await verifyArtifact(file, tools, this.processes); entry.signatures[file] = signature; this.output.appendLine(signatureReport(file, signature).join('\n')); }
-      catch (error) { this.output.appendLine(`${file}: signature check failed: ${error instanceof Error ? error.message : String(error)}`); }
+      try {
+        const signature = await verifyArtifact(file, tools, this.processes);
+        // The upload key is injected; a different certificate means the project's Gradle setup ignored it.
+        if (expectedSha256 && signature.sha256 && signature.sha256 !== expectedSha256) {
+          signature.status = 'invalid'; signature.detail = `Not signed with the configured upload key (expected SHA-256 ${expectedSha256}). The project's Gradle setup may override injected signing.`;
+        }
+        entry.signatures[file] = signature; this.output.appendLine(signatureReport(file, signature).join('\n'));
+      } catch (error) { this.output.appendLine(`${file}: signature check failed: ${error instanceof Error ? error.message : String(error)}`); }
     }
+  }
+  private async signingProfile(root: string): Promise<SigningProfile | undefined> {
+    if (!this.secrets) return;
+    try { return await loadSigningProfile(this.secrets, this.key(root)); }
+    catch (error) { this.output.appendLine(`Could not read the saved upload key: ${error instanceof Error ? error.message : String(error)}`); }
+  }
+  /** Chooses or creates an upload keystore for a project and keeps its passwords in SecretStorage. */
+  async setUpSigning(target?: FolderTarget): Promise<void> {
+    await this.operate(target, async entry => {
+      if (!this.secrets) throw new Error('Secure storage is unavailable, so MobileFlow cannot keep signing passwords.');
+      const project = await detectBuildProject(entry.root); entry.project = project;
+      const existing = await this.signingProfile(project.root);
+      type Choice = vscode.QuickPickItem & { choice: 'existing' | 'create' | 'copy' | 'remove' };
+      const choices: Choice[] = [
+        ...(existing ? [{ choice: 'copy' as const, label: 'Copy upload certificate SHA-256', description: existing.sha256.slice(0, 23) + '…', detail: 'Paste it in Play Console when Google asks for your upload certificate.' }] : []),
+        { choice: 'existing', label: existing ? 'Use a different keystore…' : 'Use an existing keystore…', detail: 'A .jks, .keystore or .p12 file you already sign this app with.' },
+        { choice: 'create', label: 'Create a new upload keystore…', detail: 'For apps that use Play App Signing: Google keeps the app signing key, you sign uploads with this key.' },
+        ...(existing ? [{ choice: 'remove' as const, label: 'Stop using this upload key', detail: 'Forgets the passwords saved in VS Code. The keystore file is not touched.' }] : [])
+      ];
+      const picked = await vscode.window.showQuickPick(choices, { placeHolder: existing ? `Upload key "${existing.alias}" is set up for ${basename(project.root)}` : `Release signing for ${basename(project.root)}. Passwords are kept in VS Code's encrypted secret storage.` });
+      if (!picked || this.stopped || this.cancelled) return;
+      if (picked.choice === 'copy' && existing) { await vscode.env.clipboard.writeText(existing.sha256); void vscode.window.showInformationMessage('Upload certificate SHA-256 copied.'); return; }
+      if (picked.choice === 'remove') {
+        if (await vscode.window.showWarningMessage(`Stop using upload key "${existing!.alias}" for ${basename(project.root)}?`, { modal: true, detail: `Release builds will use the project’s own signingConfig again. The saved passwords are deleted from VS Code; the keystore file stays at ${existing!.storeFile}.` }, 'Stop using key') !== 'Stop using key') return;
+        await deleteSigningProfile(this.secrets, this.key(project.root)); entry.uploadKey = undefined;
+        this.output.appendLine(`\nUpload key removed for ${project.root}. The keystore file was not changed.`); return;
+      }
+      const tools = await this.findTools(vscode.workspace.getConfiguration('mobileflow').get<string>('sdkPath'));
+      const ask = (prompt: string, options: vscode.InputBoxOptions = {}) => vscode.window.showInputBox({ prompt, ignoreFocusOut: true, ...options });
+      let profile: SigningProfile;
+      if (picked.choice === 'existing') {
+        const file = (await vscode.window.showOpenDialog({ canSelectFiles: true, canSelectMany: false, title: 'Choose the upload keystore', openLabel: 'Use keystore', filters: { Keystores: ['jks', 'keystore', 'p12', 'pfx'] } }))?.[0];
+        if (!file || this.stopped) return; if (file.scheme !== 'file') throw new Error('Choose a local keystore file.');
+        const alias = await ask('Key alias', { value: 'upload' }); if (!alias) return;
+        const storePassword = await ask('Keystore password', { password: true }); if (!storePassword) return;
+        let keyPassword = storePassword, entryInfo;
+        try { entryInfo = await inspectKeystore(tools.keytool, file.fsPath, alias, storePassword, keyPassword, this.processes); }
+        catch (error) {
+          // Older JKS keystores can have a separate key password.
+          if (!(error instanceof Error) || !/key password is incorrect/.test(error.message)) throw error;
+          const separate = await ask(`Key password for "${alias}" (this keystore uses a separate key password)`, { password: true }); if (!separate) return;
+          keyPassword = separate; entryInfo = await inspectKeystore(tools.keytool, file.fsPath, alias, storePassword, keyPassword, this.processes);
+        }
+        profile = { storeFile: file.fsPath, alias, storePassword, keyPassword, subject: entryInfo.subject, sha256: entryInfo.sha256 };
+      } else {
+        const target = await vscode.window.showSaveDialog({ title: 'Save the new upload keystore (outside the project, and back it up)', saveLabel: 'Create keystore', filters: { Keystores: ['jks'] },
+          defaultUri: vscode.Uri.file(join(homedir(), `${basename(project.root).replace(/[^\w.-]/g, '-')}-upload.jks`)) });
+        if (!target || this.stopped) return; if (target.scheme !== 'file') throw new Error('Choose a local file.');
+        const inside = relative(project.root, target.fsPath);
+        if (!inside.startsWith('..') && !isAbsolute(inside)) throw new Error('Save the keystore outside the project folder so it is never committed to version control.');
+        const alias = await ask('Key alias', { value: 'upload' }); if (!alias) return;
+        const password = await ask('Keystore password (at least 8 characters)', { password: true, validateInput: value => value.length >= 8 ? undefined : 'Use at least 8 characters.' }); if (!password) return;
+        if (await ask('Confirm the keystore password', { password: true, validateInput: value => value === password ? undefined : 'The passwords do not match.' }) !== password) return;
+        const name = await ask('Your name or your team’s name for the certificate (CN)'); if (!name) return;
+        const organization = await ask('Organization (optional)') ?? '';
+        const country = await ask('Two-letter country code (optional, such as KE)') ?? '';
+        const created = await createUploadKeystore(tools.keytool, { storeFile: target.fsPath, alias, password, name, organization: organization || undefined, country: country || undefined }, this.processes);
+        profile = { storeFile: target.fsPath, alias, storePassword: password, keyPassword: password, subject: created.subject, sha256: created.sha256 };
+      }
+      if (this.stopped) return;
+      await saveSigningProfile(this.secrets, this.key(project.root), profile); entry.uploadKey = summarize(profile);
+      this.output.appendLine(`\nUpload key set up for ${project.root}\nKeystore: ${profile.storeFile}\nAlias: ${profile.alias}\nCertificate: ${profile.subject}\nSHA-256: ${profile.sha256}\n`
+        + 'Release builds from MobileFlow now sign with this key. Passwords are stored in VS Code secret storage only.\n'
+        + 'This is your upload key. With Play App Signing, Google holds the app signing key and you sign uploads with this one. For a new app, register this certificate when you enrol; for an existing app, ask Play Console for an upload key reset if you are replacing a key.\n'
+        + 'Back up the keystore file and its password somewhere safe. MobileFlow cannot recover them.');
+      this.output.show(true);
+      const action = await vscode.window.showInformationMessage(`Upload key "${profile.alias}" is ready. Back up the keystore file and password.`, 'Copy SHA-256');
+      if (action === 'Copy SHA-256') await vscode.env.clipboard.writeText(profile.sha256);
+    }, 'Signing setup failed');
   }
   /** Verifies any APK or AAB the user picks. Read-only; it does not need a project or a trusted workspace. */
   async verifySignature(): Promise<void> {

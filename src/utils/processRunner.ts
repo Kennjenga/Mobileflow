@@ -2,7 +2,8 @@ import { ChildProcess, execFile, spawn } from 'node:child_process';
 import { join } from 'node:path';
 
 export interface ProcessResult { stdout: Buffer; stderr: Buffer }
-export interface RunOptions { timeoutMs?: number; maxBuffer?: number; signal?: AbortSignal }
+/** `env` adds variables for this process only; use it to pass secrets instead of command-line arguments. */
+export interface RunOptions { timeoutMs?: number; maxBuffer?: number; signal?: AbortSignal; env?: Record<string, string> }
 export class CommandCancelled extends Error {
   constructor() { super('Command cancelled.'); this.name = 'CommandCancelled'; }
 }
@@ -22,7 +23,8 @@ export interface ProcessExecutor {
   run(file: string, args: readonly string[], options?: RunOptions): Promise<ProcessResult>;
 }
 export class ProcessFailure extends Error {
-  constructor(message: string, readonly code: string | number | undefined, readonly timedOut = false) {
+  /** `output` is the failed process's stdout, for tools that report errors there (such as keytool). */
+  constructor(message: string, readonly code: string | number | undefined, readonly timedOut = false, readonly output = '') {
     super(message); this.name = 'ProcessFailure';
   }
 }
@@ -38,7 +40,7 @@ export class ProcessRunner implements ProcessExecutor {
     return new Promise((resolve, reject) => {
       const timeoutMs = options.timeoutMs ?? 15_000;
       const child = execFile(file, [...args], {
-        encoding: 'buffer', shell: false, windowsHide: true,
+        encoding: 'buffer', shell: false, windowsHide: true, ...(options.env ? { env: { ...process.env, ...options.env } } : {}),
         timeout: timeoutMs, maxBuffer: options.maxBuffer ?? 16 * 1024 * 1024, signal: options.signal
       }, (error, stdout, stderr) => {
         this.children.delete(child);
@@ -46,7 +48,7 @@ export class ProcessRunner implements ProcessExecutor {
         if (error) {
           const timedOut = !!error.killed && error.signal === 'SIGTERM';
           const detail = stderr.toString('utf8').trim() || error.message;
-          reject(new ProcessFailure(timedOut ? `${file} timed out after ${timeoutMs} ms.` : `${file}: ${detail}`, error.code ?? undefined, timedOut));
+          reject(new ProcessFailure(timedOut ? `${file} timed out after ${timeoutMs} ms.` : `${file}: ${detail}`, error.code ?? undefined, timedOut, stdout.toString('utf8')));
         } else resolve({ stdout, stderr });
       });
       this.children.add(child);

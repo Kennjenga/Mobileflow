@@ -38,7 +38,7 @@ export function activate(context: vscode.ExtensionContext): void {
   const logOutput = vscode.window.createOutputChannel('MobileFlow Logcat');
   const buildOutput = vscode.window.createOutputChannel('MobileFlow Build');
   const projectBuild = new ProjectBuildController(buildOutput, { get: () => profileStorage.get('mobileflow.projectFolders.v1'), set: folders => profileStorage.update('mobileflow.projectFolders.v1', folders) },
-    undefined, undefined, { get: () => profileStorage.get('mobileflow.releaseHistory.v1'), set: history => profileStorage.update('mobileflow.releaseHistory.v1', history) });
+    undefined, undefined, { get: () => profileStorage.get('mobileflow.releaseHistory.v1'), set: history => profileStorage.update('mobileflow.releaseHistory.v1', history) }, context.secrets);
   const projectBuildView = vscode.window.createTreeView('mobileflow.projectBuild', { treeDataProvider: projectBuild });
   context.subscriptions.push(buildOutput, projectBuild, projectBuildView,
     vscode.commands.registerCommand('mobileflow.selectBuildProject', () => projectBuild.select()),
@@ -51,6 +51,7 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand('mobileflow.showReleaseSetup', (folder) => projectBuild.showReleaseSetup(folder)),
     vscode.commands.registerCommand('mobileflow.verifyArtifactSignature', () => projectBuild.verifySignature()),
     vscode.commands.registerCommand('mobileflow.bumpVersion', (folder) => projectBuild.bumpVersion(folder)),
+    vscode.commands.registerCommand('mobileflow.setUpSigning', (folder) => projectBuild.setUpSigning(folder)),
     vscode.commands.registerCommand('mobileflow.cancelProjectBuild', () => projectBuild.cancel()),
     vscode.commands.registerCommand('mobileflow.showBuildOutput', () => projectBuild.showOutput()),
     vscode.commands.registerCommand('mobileflow.revealBuildArtifact', (file: unknown) => projectBuild.reveal(file)));
