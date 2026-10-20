@@ -13,10 +13,15 @@ function metadataChecks(manifest, plan, readme) {
   ];
 }
 
+// The Marketplace listing uses a user-facing README when present; the repository README stays the developer guide.
+function listingReadmePath(root) {
+  return fs.existsSync(path.join(root, 'marketplace', 'README.md')) ? 'marketplace/README.md' : 'README.md';
+}
+
 async function review(root = path.resolve(__dirname, '..')) {
   const manifest = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
   const plan = JSON.parse(fs.readFileSync(path.join(root, 'marketplace-review.json'), 'utf8'));
-  const readme = fs.readFileSync(path.join(root, 'README.md'), 'utf8');
+  const readme = fs.readFileSync(path.join(root, listingReadmePath(root)), 'utf8');
   const checks = metadataChecks(manifest, plan, readme);
   const files = (await listFiles({ cwd: root, packageManager: PackageManager.None })).map(file => file.replace(/\\/g, '/'));
   const forbidden = /^(?:artifacts|node_modules|test|website|scripts|\.github)(?:\/|$)|\.vsix$|(?:^|\/)\.env(?:\.|$)|(?:handoff|verification).*\.(?:txt|html)$|^marketplace-review\.json$/i;
@@ -33,4 +38,4 @@ async function review(root = path.resolve(__dirname, '..')) {
     checks, packageFileCount: files.length, limitations: ['Does not establish publisher ownership, hosted CI success or hardware qualification', 'Dependency audit and exact-package installed-host checks must be recorded separately'], published: false };
 }
 if (require.main === module) review().then(result => { console.log(JSON.stringify(result, null, 2)); if (result.status !== 'PASS') process.exitCode = 1; }).catch(error => { console.error(error.message); process.exitCode = 1; });
-module.exports = { review, metadataChecks };
+module.exports = { review, metadataChecks, listingReadmePath };

@@ -14,8 +14,8 @@ try {
   if(review.status!=='PASS') throw Error('Marketplace packaging blocked: '+review.checks.filter(check=>check.status!=='PASS').map(check=>check.id).join(', ')+'. Run npm run marketplace:check.');
  }
  const base=path.join(root,'artifacts','packaging');fs.mkdirSync(base,{recursive:true});const staging=fs.mkdtempSync(path.join(base,'ios-preview-'));
- const staged=path.join(staging,name);
- execFileSync(process.execPath,[path.join(root,'node_modules','@vscode','vsce','vsce'),'package',...(preRelease?['--pre-release']:[]),'--githubBranch','master','--out',staged],{cwd:root,stdio:'inherit',windowsHide:true});
+ const staged=path.join(staging,name),listingReadme='marketplace/README.md';
+ execFileSync(process.execPath,[path.join(root,'node_modules','@vscode','vsce','vsce'),'package',...(preRelease?['--pre-release']:[]),...(fs.existsSync(path.join(root,listingReadme))?['--readme-path',listingReadme]:[]),'--githubBranch','master','--out',staged],{cwd:root,stdio:'inherit',windowsHide:true});
  fs.copyFileSync(staged,output,fs.constants.COPYFILE_EXCL);console.log('Created '+output+'; staging preserved at '+staging);
 } catch(error){ console.error(error.message);process.exitCode=1; }
 }

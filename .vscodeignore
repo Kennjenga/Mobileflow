@@ -45,3 +45,7 @@ marketplace-review.json
 docs/marketplace-readiness-20261015.json
 docs/marketplace-jenga-0.4.0-review-20261015.json
 docs/project-build-review-20261015.json
+docs/stability-review-20261019.md
+# vsce packages marketplace/README.md (--readme-path) as readme.md;
+# the repository README is the developer guide.
+README.md
