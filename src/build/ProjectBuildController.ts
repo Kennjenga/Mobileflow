@@ -1,15 +1,17 @@
 import * as vscode from 'vscode';
 import { basename, isAbsolute } from 'node:path';
-import { realpath, stat } from 'node:fs/promises';
+import { readFile, realpath, stat, writeFile } from 'node:fs/promises';
 import { BuildVariant, BuildProject, detectBuildProject, findBuildApks, planBuild, planExpoAndroidSetup } from './projectBuild';
 import { BuildTaskRunner } from './BuildTaskRunner';
 import { inspectReleaseSetup, releaseReport, releaseSummary, ReleaseSetup } from './releaseSetup';
+import { BumpKind, bumpVersionName, planVersionBump, ReleaseRecord, reuseWarning } from './versionBump';
 import { CommandCancelled, ProcessExecutor, ProcessRunner } from '../utils/processRunner';
 import { ArtifactSignature, findSignatureTools, SignatureTools, signatureLabel, signatureReport, verifyArtifact } from './artifactSignature';
 
 interface BuildRow { label: string; description?: string; icon: string; command?: vscode.Command; folder?: string; projectNode?: boolean }
 interface FolderEntry { root: string; project?: BuildProject; release?: ReleaseSetup; signatures?: Record<string, ArtifactSignature>; status: string; artifacts: string[]; available: boolean }
 export interface ProjectFolderStore { get(): unknown; set(folders: string[]): PromiseLike<void> }
+export interface ReleaseHistoryStore { get(): unknown; set(history: Record<string, ReleaseRecord>): PromiseLike<void> }
 type FolderTarget = vscode.Uri | BuildRow;
 export class ProjectBuildController implements vscode.TreeDataProvider<BuildRow>, vscode.Disposable {
   private readonly changed = new vscode.EventEmitter<void>();
@@ -24,7 +26,7 @@ export class ProjectBuildController implements vscode.TreeDataProvider<BuildRow>
   private readonly ownsProcesses: boolean;
   private readonly processes: ProcessExecutor & { dispose?: () => void };
   constructor(private readonly output: vscode.OutputChannel, private readonly store?: ProjectFolderStore, processes?: ProcessExecutor,
-    private readonly findTools: (sdkPath?: string) => Promise<SignatureTools> = findSignatureTools) {
+    private readonly findTools: (sdkPath?: string) => Promise<SignatureTools> = findSignatureTools, private readonly history?: ReleaseHistoryStore) {
     this.ownsProcesses = !processes; this.processes = processes ?? new ProcessRunner();
   }
   private key(root: string): string { return process.platform === 'win32' ? root.toLowerCase() : root; }
@@ -46,7 +48,7 @@ export class ProjectBuildController implements vscode.TreeDataProvider<BuildRow>
       ...(!entry.available ? [{label:'Folder unavailable; add its new location',icon:'info'}]
         : !entry.project ? [{label:'Building requires an app project root',icon:'info'}]
         : [action(entry.project.needsAndroidSetup ? 'Prepare Android & build APK…' : 'Build APK · Debug', 'play', 'mobileflow.buildProject')]),
-      ...(entry.available && entry.project ? [action('Build APK · Release', 'package', 'mobileflow.buildReleaseApk'), action('Build AAB · Release (Google Play)', 'package', 'mobileflow.buildReleaseAab')] : []),
+      ...(entry.available && entry.project ? [action('Build APK · Release', 'package', 'mobileflow.buildReleaseApk'), action('Build AAB · Release (Google Play)', 'package', 'mobileflow.buildReleaseAab'), action('Bump version…', 'arrow-up', 'mobileflow.bumpVersion')] : []),
       ...(entry.available && entry.project?.needsAndroidSetup ? [action('Prepare Expo Android project…', 'tools', 'mobileflow.prepareAndroidProject')] : []),
       ...entry.artifacts.map(file => {
         const signature = entry.signatures?.[file];
@@ -167,13 +169,15 @@ export class ProjectBuildController implements vscode.TreeDataProvider<BuildRow>
       const sdkPath = vscode.workspace.getConfiguration('mobileflow').get<string>('sdkPath');
       const plan = await planBuild(project, process.platform, process.env, sdkPath, variant), command = [plan.command, ...plan.args].join(' ');
       entry.release = await this.inspectRelease(project); this.changed.fire();
-      const signing = entry.release ? releaseReport(entry.release).filter(line => !line.startsWith('Version:')).join('\n') : 'Release signing could not be inspected.';
+      const reused = mode === 'release' ? reuseWarning(entry.release?.versionCode, this.releaseHistory(project.root)) : undefined;
+      const signing = (entry.release ? releaseReport(entry.release).filter(line => !line.startsWith('Version:')).join('\n') : 'Release signing could not be inspected.') + (reused ? `\nWarning: ${reused}` : '');
       const decision = await vscode.window.showWarningMessage(`Build ${project.kind} Android ${buildName}?`, { modal: true,
         detail: `Project: ${project.root}\nWorking folder: ${plan.directory}\nAndroid SDK: ${plan.env?.ANDROID_HOME ?? 'inherited environment or project configuration'}\nCommand: ${command}\n\nOnly continue if you trust this folder and its build scripts. The build executes project and dependency code, writes build outputs and may download Gradle/SDK dependencies. MobileFlow does not install global tools or install, launch or clear apps on devices.${mode === 'release' ? '\nRelease builds use the project’s existing signing configuration:\n' + signing + '\nMobileFlow does not create signing keys or verify the built file’s signature. An AAB cannot be installed directly on a device. Nothing is uploaded or published.' : ''}${(mode === 'debug' && (project.kind === 'React Native' || project.kind === 'Expo')) ? '\nReact Native debug apps normally require Metro when launched. Metro is not started by this build.' : ''}` }, button);
       if (decision !== button || this.stopped || this.cancelled) return;
       this.requireLocalTrust(); entry.status = `Building ${buildName}…`; this.changed.fire();
       this.output.appendLine(`\n${new Date().toISOString()} — ${project.kind} Android ${buildName} build\nProject: ${project.root}\nWorking folder: ${plan.directory}\nAndroid SDK: ${plan.env?.ANDROID_HOME ?? 'inherited environment or project configuration'}\nCommand: ${command}\nCompiler output: MobileFlow task terminal.`);
       await this.runner.run(plan); if (this.stopped || this.cancelled) return;
+      if (mode === 'release') await this.recordRelease(project.root, entry.release);
       entry.artifacts = await findBuildApks(project, variant); entry.signatures = undefined; if (this.stopped || this.cancelled) return;
       entry.status = entry.artifacts.length ? 'Build succeeded' : `Build succeeded · locate ${format} in terminal`;
       this.output.appendLine(`Build exited successfully.${entry.artifacts.length ? `\n${format} outputs:\n${entry.artifacts.join('\n')}` : `\nNo ${format} found in conventional app output folders. Check the task terminal for custom module or variant outputs.`}`);
@@ -225,6 +229,46 @@ export class ProjectBuildController implements vscode.TreeDataProvider<BuildRow>
       this.folders.delete(this.key(entry.root)); await this.persist(); this.changed.fire();
     }
     catch (error) { this.report(error); }
+  }
+  private releaseHistory(root: string): ReleaseRecord | undefined {
+    const saved = this.history?.get(); if (!saved || typeof saved !== 'object') return;
+    const record = (saved as Record<string, unknown>)[this.key(root)] as ReleaseRecord | undefined;
+    return record && Number.isSafeInteger(record.versionCode) && typeof record.builtAt === 'string' ? record : undefined;
+  }
+  /** Remembers the highest versionCode built for release, so later bumps and builds never reuse it. */
+  private async recordRelease(root: string, release: ReleaseSetup | undefined): Promise<void> {
+    if (!this.history || release?.versionCode === undefined) return;
+    const previous = this.releaseHistory(root); if (previous && previous.versionCode >= release.versionCode) return;
+    const saved = this.history.get();
+    const all = { ...(saved && typeof saved === 'object' ? saved as Record<string, ReleaseRecord> : {}) };
+    all[this.key(root)] = { versionCode: release.versionCode, versionName: release.versionName, builtAt: new Date().toISOString() };
+    try { await this.history.set(all); } catch (error) { this.output.appendLine(`Could not save release history: ${error instanceof Error ? error.message : String(error)}`); }
+  }
+  async bumpVersion(target?: FolderTarget): Promise<void> {
+    await this.operate(target, async entry => {
+      const project = await detectBuildProject(entry.root); entry.project = project;
+      const current = await inspectReleaseSetup(project), history = this.releaseHistory(project.root);
+      const code = Math.max(current.versionCode ?? 0, history?.versionCode ?? 0) + 1;
+      const preview = (kind: BumpKind) => { try { return `${bumpVersionName(current.versionName, kind)} (${code})`; } catch { return undefined; } };
+      const choices = ([['build', 'Build number only'], ['patch', 'Patch'], ['minor', 'Minor'], ['major', 'Major']] as [BumpKind, string][])
+        .map(([bump, label]) => ({ bump, label, description: preview(bump) }))
+        .filter(choice => choice.description);
+      if (!choices.length) throw new Error('No version to bump was found. Check the project with MobileFlow: Check Android Release Setup.');
+      const picked = await vscode.window.showQuickPick(choices, { placeHolder: `Current version ${current.versionName ?? 'unknown'} (${current.versionCode ?? 'no versionCode'}). Choose the new version.` });
+      if (!picked || this.stopped || this.cancelled) return;
+      const plan = await planVersionBump(project, picked.bump, history);
+      const decision = await vscode.window.showWarningMessage(`Update ${basename(project.root)} to version ${plan.to.name} (${plan.to.code})?`, { modal: true,
+        detail: `From: ${plan.from.name ?? 'unknown'} (${plan.from.code ?? 'no versionCode'})\nTo: ${plan.to.name} (${plan.to.code})\n${history ? `Highest versionCode built for release here: ${history.versionCode} (${history.builtAt.slice(0, 10)})\n` : ''}\nFiles to change (version lines only):\n${plan.edits.map(edit => edit.file).join('\n')}\n\nCommit or back up first if you want to undo this easily.` }, 'Update version');
+      if (decision !== 'Update version' || this.stopped || this.cancelled) return;
+      this.requireLocalTrust();
+      // Refuse to overwrite a file that changed while the dialog was open.
+      for (const edit of plan.edits) if (await readFile(edit.file, 'utf8') !== edit.before) throw new Error(`${edit.file} changed while the version update was pending. Nothing was written; try again.`);
+      for (const edit of plan.edits) await writeFile(edit.file, edit.after, 'utf8');
+      entry.release = await this.inspectRelease(project);
+      entry.status = `Version ${plan.to.name} (${plan.to.code})`;
+      this.output.appendLine(`\nVersion updated for ${project.root}: ${plan.from.name ?? 'unknown'} (${plan.from.code ?? '-'}) → ${plan.to.name} (${plan.to.code})\n${plan.edits.map(edit => `Changed: ${edit.file}`).join('\n')}`);
+      void vscode.window.showInformationMessage(`Version updated to ${plan.to.name} (${plan.to.code}).`);
+    }, 'Version update failed');
   }
   /** Read-only signature check of built outputs. Missing tools skip the check instead of failing the build. */
   private async checkSignatures(entry: FolderEntry): Promise<void> {

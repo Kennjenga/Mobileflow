@@ -209,6 +209,12 @@
         "title": "Verify APK/AAB Signature",
         "category": "MobileFlow",
         "icon": "$(verified)"
+      },
+      {
+        "command": "mobileflow.bumpVersion",
+        "title": "Bump Android App Version",
+        "category": "MobileFlow",
+        "icon": "$(arrow-up)"
       }
     ],
     "viewsContainers": {
