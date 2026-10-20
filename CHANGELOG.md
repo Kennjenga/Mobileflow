@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Release readiness check (#11): each project shows its version, versionCode and release signing status (release key, debug key, unsigned or not generated), with issues such as debug-signed release builds or missing `key.properties` and keystore files. Available in the Build Projects tree, through **MobileFlow: Check Android Release Setup**, and in the release-build confirmation. Read-only; passwords are never shown.
+
 ## 0.5.1 (pre-release)
 
 - Removed automatic centering of the Android emulator window on Windows. It relied on a PowerShell helper that called Windows window APIs. Emulators still launch normally; position the window yourself if needed.

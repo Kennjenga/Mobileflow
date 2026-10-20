@@ -17,6 +17,7 @@ class Task { group: unknown; presentationOptions: unknown; constructor(public de
 let selectedFolders: string[] | undefined;
 let projectPicker: ((items: any[]) => any) | undefined;
 let lastOpenOptions: any;
+let lastWarningDetail = '';
 let configuredSdk: string | undefined;
 let selectedFolder = '', approval: string | undefined, afterApproval: (() => void) | undefined;
 let autoExit: number | null = null;
@@ -32,7 +33,7 @@ const vscode = {
   window: {
     showOpenDialog: async(options: any) => {lastOpenOptions=options;return selectedFolders ? selectedFolders.map(fsPath=>({scheme:'file',fsPath})) : selectedFolder ? [{scheme:'file',fsPath:selectedFolder}] : undefined;},
     showQuickPick: async(items: any[])=>projectPicker ? projectPicker(items) : items[0],
-    showWarningMessage: async (_message: string, options: {detail:string})=>{assert.ok(options.detail.includes(selectedFolder)); afterApproval?.();return approvals.length ? approvals.shift() : approval;},
+    showWarningMessage: async (_message: string, options: {detail:string})=>{lastWarningDetail=options.detail;assert.ok(options.detail.includes(selectedFolder)); afterApproval?.();return approvals.length ? approvals.shift() : approval;},
     showInformationMessage:async(message:string)=>{notices.push(message);return undefined;},
     showErrorMessage:async(message:string)=>{errors.push(message);return undefined;}
   },
@@ -194,4 +195,21 @@ test('build controller passes the configured SDK to the selected task without se
   const controller=new ProjectBuildController({appendLine(){},show(){}} as any),priorHome=process.env.ANDROID_HOME,priorRoot=process.env.ANDROID_SDK_ROOT;
   try{selectedFolder=root;approval='Build APK';autoExit=0;configuredSdk=join(root,'Android SDK');await controller.build();assert.deepEqual(executions.at(-1).task.execution.options.env,{ANDROID_HOME:configuredSdk,ANDROID_SDK_ROOT:configuredSdk});assert.equal(process.env.ANDROID_HOME,priorHome);assert.equal(process.env.ANDROID_SDK_ROOT,priorRoot);}
   finally{controller.dispose();configuredSdk=undefined;selectedFolder='';approval=undefined;autoExit=null;await rm(root,{recursive:true,force:true});}
+});
+test('release setup row, details command and release confirmation report signing without secrets', async () => {
+  const root = await mkdtemp(join(tmpdir(),'MobileFlow release app-'));
+  await mkdir(join(root,'app'),{recursive:true});
+  await writeFile(join(root,'settings.gradle'),'');await writeFile(join(root,'gradlew'),'#!/bin/sh\nexit 0');await chmod(join(root,'gradlew'),0o755);await writeFile(join(root,'gradlew.bat'),'@exit /b 0');
+  await writeFile(join(root,'app/build.gradle'),'plugins { id "com.android.application" }\nandroid { defaultConfig { versionCode 9; versionName "1.4" }\n signingConfigs { release { storePassword "s3cret-value" } }\n buildTypes { release { signingConfig signingConfigs.debug } } }');
+  const lines:string[]=[];const controller=new ProjectBuildController({appendLine:(line:string)=>lines.push(line),show(){}} as any);
+  selectedFolder=root;selectedFolders=undefined;projectPicker=undefined;approvals=[];afterApproval=undefined;vscode.workspace.isTrusted=true;vscode.env.remoteName=undefined;
+  try {
+    await controller.select();
+    const row=allRows(controller).find(candidate=>candidate.label.startsWith('Release '))!;
+    assert.equal(row.label,'Release 1.4 (9) · debug key · 1 issue');assert.equal(row.icon,'warning');assert.equal(row.command?.command,'mobileflow.showReleaseSetup');
+    await controller.showReleaseSetup(row.command!.arguments![0] as any);
+    const report=lines.join('\n');assert.match(report,/Release signing: debug key/);assert.match(report,/Nothing was changed/);assert.ok(!report.includes('s3cret-value'));
+    const before=executions.length;approval=undefined;await controller.build(undefined,'release-apk');assert.equal(executions.length,before);
+    assert.match(lastWarningDetail,/Release signing: debug key/);assert.match(lastWarningDetail,/Google Play rejects/);assert.ok(!lastWarningDetail.includes('s3cret-value'));
+  } finally { controller.dispose(); await rm(root,{recursive:true,force:true}); }
 });
