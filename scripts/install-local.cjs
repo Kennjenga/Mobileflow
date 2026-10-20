@@ -78,7 +78,8 @@ function installLocal(args, root = path.resolve(__dirname, '..')) {
   const installed = invoke(['--list-extensions', '--show-versions']).trim().split(/\r?\n/);
   if (!installed.includes(`${id}@${manifest.version}`)) throw Error(`VS Code did not confirm ${id}@${manifest.version} in the selected profile.`);
   console.log(`Local installation verified: ${id}@${manifest.version}\nPreserved package: ${file}\nReload VS Code, then run MobileFlow: Show Sidebar.\nIf the icon stays hidden, right-click the Activity Bar and check MobileFlow.`);
-  if (installed.some(line => line.startsWith('mobileflow-local.mobileflow@'))) console.log('The legacy MobileFlow extension is also installed. Disable mobileflow-local.mobileflow in Extensions if enabled, keep jenga.mobileflow enabled, and reload. Existing workflows remain in their original profile storage.');
+  const legacy = ['mobileflow-local.mobileflow', 'jenga.mobileflow'].filter(legacyId => legacyId !== id && installed.some(line => line.startsWith(`${legacyId}@`)));
+  if (legacy.length) console.log(`The legacy MobileFlow extension is also installed. Disable ${legacy.join(' and ')} in Extensions if enabled, keep ${id} enabled, and reload. Existing workflows remain in their original profile storage.`);
 }
 if (require.main === module) {
   try { installLocal(process.argv.slice(2)); } catch (error) { console.error(error.message); process.exitCode = 1; }

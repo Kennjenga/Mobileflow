@@ -5,8 +5,8 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 const { metadataChecks } = require(resolve(__dirname, '../../scripts/check-marketplace.cjs'));
-const manifest = { version: '0.4.0', publisher: 'jenga', preview: true };
-const plan = { proposedPublisher: 'jenga', publisherOwnershipVerified: true, channel: 'pre-release' };
+const manifest = { version: '0.4.0', publisher: 'kennbuilds', preview: true };
+const plan = { proposedPublisher: 'kennbuilds', publisherOwnershipVerified: true, channel: 'pre-release' };
 const readme = 'UI walkthrough. Known usbmuxd failure; execution disabled.';
 test('Marketplace metadata distinguishes numeric versions from local prerelease labels', () => {
   assert.equal(metadataChecks(manifest, plan, readme).find((c: any) => c.id === 'numeric-version').status, 'PASS');

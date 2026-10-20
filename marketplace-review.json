@@ -1,10 +1,10 @@
 {
   "schemaVersion": 1,
-  "proposedPublisher": "jenga",
-  "publisherOwnershipVerified": false,
-  "versionDecision": "Owner approved source version 0.4.0 and publisher jenga",
+  "proposedPublisher": "kennbuilds",
+  "publisherOwnershipVerified": true,
+  "versionDecision": "Owner approved source version 0.4.0 and publisher kennbuilds (renamed from jenga on 2026-10-20)",
   "channel": "pre-release",
-  "publicationAuthorized": false,
+  "publicationAuthorized": true,
   "approvedVersion": "0.4.0",
   "publisherIdentityApproved": true
 }

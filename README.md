@@ -2,7 +2,7 @@
 
 Android project builds, device automation and visual workflows inside VS Code, with experimental iOS planning.
 
-**Development preview — version `0.4.0`, publisher `jenga`.** These metadata values are owner-approved for the pre-release candidate. Marketplace publisher ownership remains unverified. This is not a stable release or a published Marketplace listing.
+**Development preview — version `0.4.0`, publisher `kennbuilds`.** These metadata values are owner-approved for the pre-release candidate. Marketplace publisher ownership remains unverified. This is not a stable release or a published Marketplace listing.
 
 ## What MobileFlow does
 
@@ -30,13 +30,13 @@ Local VSIX installation works without a Marketplace publisher account. From a pr
 npm run install:local
 ```
 
-This creates a fresh, uniquely named preview VSIX, force-reinstalls the same `jenga.mobileflow` version through the official VS Code CLI, and verifies the selected profile reports the installed version. Existing VSIX files and workflow data are preserved. It does not publish or change the source version. The source checkout needs the development dependencies described below. You can also run **Tasks: Run Task → Install MobileFlow locally**.
+This creates a fresh, uniquely named preview VSIX, force-reinstalls the same `kennbuilds.mobileflow` version through the official VS Code CLI, and verifies the selected profile reports the installed version. Existing VSIX files and workflow data are preserved. It does not publish or change the source version. The source checkout needs the development dependencies described below. You can also run **Tasks: Run Task → Install MobileFlow locally**.
 
 For another profile, use `npm run install:local -- --profile "My profile"`. Optional `--user-data-dir`, `--extensions-dir` and `--code-path` arguments target a specific desktop installation. Quoted arguments support folders with spaces. The CLI must be on PATH, or supplied explicitly. Windows uses the official VS Code CLI entry point without executing interpolated shell commands.
 
 After installation, reload VS Code. Open the Command Palette and run **MobileFlow: Show Sidebar**. If the Activity Bar icon is missing, right-click the Activity Bar and check **MobileFlow** to pin it again, or use **View → Open View…** and search for MobileFlow. A hidden/unpinned icon does not mean installation failed.
 
-Keep only one MobileFlow identity enabled. In Extensions, search `@id:mobileflow-local.mobileflow`, select **Disable**, leave `jenga.mobileflow` enabled and reload. Having both enabled causes duplicate commands/views and can fail activation. Disabling preserves the legacy installation and its stored workflows. Export/import workflows explicitly when moving between the two identities. The installer reports the legacy copy; it does not uninstall extensions or change profile databases.
+Keep only one MobileFlow identity enabled. In Extensions, search `@id:mobileflow-local.mobileflow` and `@id:jenga.mobileflow` (earlier local builds), select **Disable** on each, leave `kennbuilds.mobileflow` enabled and reload. Having more than one enabled causes duplicate commands/views and can fail activation. Disabling preserves the legacy installation and its stored workflows. Export/import workflows explicitly when moving between identities. The installer reports legacy copies; it does not uninstall extensions or change profile databases.
 
 ## UI walkthrough
 
