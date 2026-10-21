@@ -27,7 +27,7 @@
     "onWebviewPanel:mobileflow.workflowEditor"
   ],
   "scripts": {
-    "compile": "tsc -p . && tsc -p tsconfig.webview.json",
+    "compile": "node -e \"require('fs').rmSync('out',{recursive:true,force:true})\" && tsc -p . && tsc -p tsconfig.webview.json",
     "watch": "tsc -watch -p .",
     "test": "npm run compile && node scripts/test.cjs",
     "assess": "node scripts/assess.cjs",
@@ -245,6 +245,12 @@
         "title": "Run Release Pipeline",
         "category": "MobileFlow",
         "icon": "$(rocket)"
+      },
+      {
+        "command": "mobileflow.exportReleasePipelineToActions",
+        "title": "Export Release Pipeline to GitHub Actions",
+        "category": "MobileFlow",
+        "icon": "$(github-action)"
       }
     ],
     "viewsContainers": {
@@ -364,6 +370,11 @@
           "command": "mobileflow.runReleasePipeline",
           "when": "view == mobileflow.workflows && viewItem == mobileflow.releasePipeline",
           "group": "inline"
+        },
+        {
+          "command": "mobileflow.exportReleasePipelineToActions",
+          "when": "view == mobileflow.workflows && viewItem == mobileflow.releasePipeline",
+          "group": "actions"
         },
         {
           "command": "mobileflow.editWorkflow",

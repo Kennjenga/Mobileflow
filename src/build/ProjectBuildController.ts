@@ -1,7 +1,7 @@
 import * as vscode from 'vscode';
-import { basename, isAbsolute, join, relative } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative } from 'node:path';
 import { homedir } from 'node:os';
-import { readFile, realpath, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
 import { BuildPlan, BuildVariant, BuildProject, detectBuildProject, findBuildApks, planBuild, planExpoAndroidSetup, planFlutterGradleRelease } from './projectBuild';
 import { BuildTaskRunner } from './BuildTaskRunner';
 import { inspectReleaseSetup, releaseReport, releaseSummary, ReleaseSetup } from './releaseSetup';
@@ -11,6 +11,7 @@ import { ArtifactSignature, findSignatureTools, SignatureTools, signatureLabel, 
 import { Fetch } from '../publish/googleAuth';
 import { managePlayAccess, manageRollout, publishToPlay } from '../publish/playPublishFlow';
 import { describeReleaseStep, ReleaseStep, runReleasePipeline, validateReleasePipeline } from '../workflows/releasePipeline';
+import { ACTIONS_SECRETS, detectPackageManager, findRepositoryRoot, renderActionsWorkflow } from '../workflows/actionsExport';
 import { createUploadKeystore, deleteSigningProfile, injectedSigningEnv, inspectKeystore, loadSigningProfile, saveSigningProfile, SecretStore, SigningProfile } from './signingProfile';
 
 interface BuildRow { label: string; description?: string; icon: string; command?: vscode.Command; folder?: string; projectNode?: boolean }
@@ -378,6 +379,42 @@ export class ProjectBuildController implements vscode.TreeDataProvider<BuildRow>
       if (result.state === 'failed') void vscode.window.showErrorMessage(message); else void vscode.window.showInformationMessage(message);
     }, 'Release pipeline failed');
     return outcome;
+  }
+  /**
+   * Writes a GitHub Actions workflow that reproduces a release pipeline in CI. Never overwrites a file;
+   * the signing secrets are referenced by name and their values never pass through MobileFlow.
+   */
+  async exportPipelineToActions(input: unknown, target?: FolderTarget): Promise<string | undefined> {
+    const pipeline = validateReleasePipeline(input);
+    let written: string | undefined;
+    await this.operate(target, async entry => {
+      const project = await detectBuildProject(entry.root); entry.project = project;
+      const repositoryRoot = await findRepositoryRoot(project.root);
+      if (!repositoryRoot) throw new Error(`${project.root} is not inside a Git repository. Initialize Git (or open the repository folder) before exporting a GitHub Actions workflow.`);
+      const key = await this.signingProfile(project.root);
+      const rendered = renderActionsWorkflow(pipeline, { project, repositoryRoot, uploadKeySha256: key?.sha256,
+        ...(project.kind === 'React Native' || project.kind === 'Expo' ? { packageManager: await detectPackageManager(project.root) } : {}) });
+      const file = join(repositoryRoot, ...rendered.path.split('/'));
+      const decision = await vscode.window.showWarningMessage(`Create ${rendered.path} for “${pipeline.name}”?`, { modal: true,
+        detail: `Project: ${project.root}\nRepository: ${repositoryRoot}\nFile: ${file}\n\nThe workflow runs on manual dispatch and on v* tags, builds with the Gradle wrapper on ubuntu-latest, verifies signatures${key ? ` against SHA-256 ${key.sha256.slice(0, 23)}…` : ''} and uploads the outputs as artifacts.\n${rendered.notes.map(note => `Note: ${note}`).join('\n')}\n\nAdd these repository secrets before running it:\n${ACTIONS_SECRETS.map(([name]) => name).join('\n')}\n\nAn existing file is never overwritten. Nothing is committed or pushed.` }, 'Create workflow file');
+      if (decision !== 'Create workflow file' || this.stopped || this.cancelled) return;
+      this.requireLocalTrust();
+      await mkdir(dirname(file), { recursive: true });
+      await writeFile(file, rendered.yaml, { encoding: 'utf8', flag: 'wx' }).catch(error => {
+        if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw new Error(`${rendered.path} already exists. Delete or rename it first; MobileFlow never overwrites a workflow file.`);
+        throw error;
+      });
+      written = file; entry.status = 'GitHub Actions workflow created';
+      this.output.appendLine(`\nCreated ${file} from “${pipeline.name}”.\n${rendered.notes.map(note => `Note: ${note}`).join('\n')}\n`
+        + 'Add these repository secrets in GitHub (Settings → Secrets and variables → Actions). MobileFlow never handles their values:\n'
+        + ACTIONS_SECRETS.map(([name, description]) => `  ${name}: ${description}`).join('\n')
+        + `\n${key ? `Your upload keystore: ${key.storeFile} (alias "${key.alias}").\n` : ''}`
+        + 'Ready-made GitHub CLI commands are in the MobileFlow README under "GitHub Actions export". Then commit the workflow file and push, or run it from the Actions tab.');
+      this.output.show(true);
+      void vscode.window.showInformationMessage(`Created ${rendered.path}. Add the four MOBILEFLOW_UPLOAD_* secrets (see the build output), then commit and push.`, 'Open workflow file')
+        .then(choice => { if (choice && !this.stopped) void vscode.window.showTextDocument(vscode.Uri.file(file)); });
+    }, 'Export failed');
+    return written;
   }
   private async writeVersionBump(entry: FolderEntry, project: BuildProject, plan: VersionBumpPlan): Promise<void> {
     this.requireLocalTrust();

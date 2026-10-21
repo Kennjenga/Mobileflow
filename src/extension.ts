@@ -163,6 +163,13 @@ export function activate(context: vscode.ExtensionContext): void {
       pipeline = choice?.entry.pipeline; if (!pipeline) return;
     }
     await projectBuild.runReleasePipeline(pipeline);
+  }), vscode.commands.registerCommand('mobileflow.exportReleasePipelineToActions', async (item?: WorkflowItem) => {
+    let pipeline = item?.pipeline;
+    if (!pipeline) {
+      const choice = await vscode.window.showQuickPick(workflowTree.pipelineItems().map(entry => ({ label: entry.name, description: entry.steps.join(' → '), entry })), { placeHolder: 'Choose the release pipeline to export to GitHub Actions' });
+      pipeline = choice?.entry.pipeline; if (!pipeline) return;
+    }
+    await projectBuild.exportPipelineToActions(pipeline);
   }));
   cleanup = () => { if (stopped) return; stopped = true; projectBuild.dispose(); editor.dispose(); stopWorkflows(); stopCommands(); monitor.dispose(); logs.dispose(); manager.dispose(); xtoolTransport.dispose(); runner.dispose(); };
   context.subscriptions.unshift({ dispose: () => cleanup?.() });
