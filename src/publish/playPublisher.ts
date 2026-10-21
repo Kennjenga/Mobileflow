@@ -57,35 +57,58 @@ export function validatePublishRequest(request: PublishRequest): void {
   }
 }
 
+export interface PlayApiOptions { fetch?: Fetch; signal?: AbortSignal; serviceAccount?: string }
+/** Requests scoped to one open Play edit. Paths are relative to the edit, such as "tracks/production". */
+export interface PlayEdit {
+  get<T>(path: string): Promise<T>;
+  put<T>(path: string, body: unknown): Promise<T>;
+  upload<T>(path: string, bytes: Uint8Array): Promise<T>;
+}
 /**
- * Uploads an App Bundle and releases it to one track in a single Play edit. The edit is deleted if any
- * step fails, so a failed publish leaves nothing half-applied in Play Console.
+ * Runs `work` inside one Play edit. With `commit`, a successful run is committed; otherwise (read-only use)
+ * the edit is deleted. Any failure deletes the edit, so nothing stays half-applied in Play Console.
  */
-export async function publishBundle(request: PublishRequest, token: string, options: { fetch?: Fetch; signal?: AbortSignal; serviceAccount?: string; onStep?: (step: PublishStep) => void } = {}): Promise<PublishResult> {
-  validatePublishRequest(request);
-  const fetchImpl = options.fetch ?? fetch, app = encodeURIComponent(request.packageName);
-  const call = async <T>(method: string, url: string, body?: unknown, contentType = 'application/json'): Promise<T> => {
+export async function withPlayEdit<T>(packageName: string, token: string, options: PlayApiOptions & { commit: boolean; onCommit?: () => void; onOpen?: () => void },
+  work: (edit: PlayEdit) => Promise<T>): Promise<T> {
+  const fetchImpl = options.fetch ?? fetch, app = encodeURIComponent(packageName);
+  const call = async <R>(method: string, url: string, body?: unknown, contentType = 'application/json'): Promise<R> => {
     const response = await fetchImpl(url, { method, signal: options.signal, headers: { Authorization: `Bearer ${token}`, ...(body !== undefined ? { 'Content-Type': contentType } : {}) },
       body: body === undefined ? undefined : contentType === 'application/json' ? JSON.stringify(body) : body as Uint8Array });
     const text = await response.text();
     const parsed = text ? (() => { try { return JSON.parse(text); } catch { return {}; } })() : {};
-    if (!response.ok) throw playError(response.status, parsed, { packageName: request.packageName, serviceAccount: options.serviceAccount });
-    return parsed as T;
+    if (!response.ok) throw playError(response.status, parsed, { packageName, serviceAccount: options.serviceAccount });
+    return parsed as R;
   };
-
-  options.onStep?.('Opening edit');
-  const edit = await call<{ id?: string }>('POST', `${API}/${app}/edits`, {});
-  if (!edit.id) throw new Error('Google Play did not open an edit.');
-  const editUrl = `${API}/${app}/edits/${encodeURIComponent(edit.id)}`;
+  options.onOpen?.();
+  const opened = await call<{ id?: string }>('POST', `${API}/${app}/edits`, {});
+  if (!opened.id) throw new Error('Google Play did not open an edit.');
+  const editUrl = `${API}/${app}/edits/${encodeURIComponent(opened.id)}`, uploadUrl = `${UPLOAD}/${app}/edits/${encodeURIComponent(opened.id)}`;
+  const discard = () => fetchImpl(editUrl, { method: 'DELETE', headers: { Authorization: `Bearer ${token}` } }).catch(() => undefined);
+  let result: T;
   try {
+    result = await work({
+      get: path => call('GET', `${editUrl}/${path}`),
+      put: (path, body) => call('PUT', `${editUrl}/${path}`, body),
+      upload: (path, bytes) => call('POST', `${uploadUrl}/${path}`, bytes, 'application/octet-stream')
+    });
+    if (options.commit) { options.onCommit?.(); await call('POST', `${editUrl}:commit`); }
+  } catch (error) { await discard(); throw error; }
+  if (!options.commit) await discard();
+  return result;
+}
+
+/** Uploads an App Bundle and releases it to one track in a single Play edit. */
+export async function publishBundle(request: PublishRequest, token: string, options: PlayApiOptions & { onStep?: (step: PublishStep) => void } = {}): Promise<PublishResult> {
+  validatePublishRequest(request);
+  return withPlayEdit(request.packageName, token, { ...options, commit: true, onOpen: () => options.onStep?.('Opening edit'), onCommit: () => options.onStep?.('Committing') }, async edit => {
     options.onStep?.('Checking tracks');
-    const { tracks = [] } = await call<{ tracks?: { releases?: { versionCodes?: string[] }[] }[] }>('GET', `${editUrl}/tracks`);
+    const { tracks = [] } = await edit.get<{ tracks?: { releases?: { versionCodes?: string[] }[] }[] }>('tracks');
     const highest = highestVersionCode(tracks);
     if (request.expectedVersionCode !== undefined && request.expectedVersionCode <= highest) {
       throw new Error(`versionCode ${request.expectedVersionCode} is not higher than ${highest}, which Google Play already has. Bump the version, rebuild and try again.`);
     }
     options.onStep?.('Uploading bundle');
-    const bundle = await call<{ versionCode?: number }>('POST', `${UPLOAD}/${app}/edits/${encodeURIComponent(edit.id)}/bundles?uploadType=media`, await readFile(request.file), 'application/octet-stream');
+    const bundle = await edit.upload<{ versionCode?: number }>('bundles?uploadType=media', await readFile(request.file));
     if (!Number.isSafeInteger(bundle.versionCode)) throw new Error('Google Play did not report the uploaded bundle’s versionCode.');
     if (request.expectedVersionCode !== undefined && bundle.versionCode !== request.expectedVersionCode) {
       throw new Error(`The bundle contains versionCode ${bundle.versionCode}, but the project says ${request.expectedVersionCode}. Rebuild the AAB so it matches the project.`);
@@ -93,13 +116,7 @@ export async function publishBundle(request: PublishRequest, token: string, opti
     options.onStep?.('Updating track');
     const release = { versionCodes: [String(bundle.versionCode)], status: request.status, ...(request.userFraction !== undefined ? { userFraction: request.userFraction } : {}),
       ...(request.releaseNotes.length ? { releaseNotes: request.releaseNotes } : {}) };
-    await call('PUT', `${editUrl}/tracks/${request.track}`, { track: request.track, releases: [release] });
-    options.onStep?.('Committing');
-    await call('POST', `${editUrl}:commit`);
+    await edit.put(`tracks/${request.track}`, { track: request.track, releases: [release] });
     return { versionCode: bundle.versionCode!, track: request.track, status: request.status, ...(request.userFraction !== undefined ? { userFraction: request.userFraction } : {}) };
-  } catch (error) {
-    // Best effort: discard the edit so nothing stays pending in Play Console.
-    await fetchImpl(editUrl, { method: 'DELETE', headers: { Authorization: `Bearer ${token}` } }).catch(() => undefined);
-    throw error;
-  }
+  });
 }

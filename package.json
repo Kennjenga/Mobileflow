@@ -233,6 +233,12 @@
         "title": "Manage Google Play Access",
         "category": "MobileFlow",
         "icon": "$(account)"
+      },
+      {
+        "command": "mobileflow.managePlayRollout",
+        "title": "Manage Google Play Rollout",
+        "category": "MobileFlow",
+        "icon": "$(settings-gear)"
       }
     ],
     "viewsContainers": {

@@ -345,3 +345,39 @@ test('Publish to Google Play makes no request before the final confirmation and 
     const log=lines.join('\n');assert.ok(!log.includes('PRIVATE KEY')&&!log.includes('ya29.secret-token'));assert.match(log,/Published versionCode 46 to internal/);
   } finally { projectPicker=undefined;inputs=[];approval=undefined;controller.dispose(); await rm(root,{recursive:true,force:true}); }
 });
+test('Manage Google Play rollout only reads until the change is confirmed, then halts the chosen release', async () => {
+  const root = await mkdtemp(join(tmpdir(),'MobileFlow play rollout-'));
+  await mkdir(join(root,'app'),{recursive:true});
+  await writeFile(join(root,'settings.gradle'),'');await writeFile(join(root,'gradlew'),'#!/bin/sh\nexit 0');await chmod(join(root,'gradlew'),0o755);await writeFile(join(root,'gradlew.bat'),'@exit /b 0');
+  await writeFile(join(root,'app/build.gradle'),'plugins { id "com.android.application" }\nandroid { defaultConfig { applicationId "xyz.kennbuilds.app"; versionCode 46 } }');
+  const { privateKey } = generateKeyPairSync('rsa',{modulusLength:2048,privateKeyEncoding:{type:'pkcs8',format:'pem'},publicKeyEncoding:{type:'spki',format:'pem'}});
+  const values=new Map<string,string>([['mobileflow.play.serviceAccount.v1',JSON.stringify({type:'service_account',client_email:'publisher@demo.iam.gserviceaccount.com',private_key:privateKey})]]);
+  const secrets={get:async(key:string)=>values.get(key),store:async(key:string,value:string)=>{values.set(key,value);},delete:async(key:string)=>{values.delete(key);}};
+  const productionTrack={track:'production',releases:[{versionCodes:['45'],status:'completed'},{versionCodes:['46'],status:'inProgress',userFraction:0.1}]};
+  const requests:string[]=[];const app='https://androidpublisher.googleapis.com/androidpublisher/v3/applications/xyz.kennbuilds.app';
+  const google=(async(url:string,init:any={})=>{
+    const method=init.method ?? 'GET';requests.push(`${method} ${url.replace(app,'')}`);const json=(value:unknown)=>new Response(JSON.stringify(value),{status:200});
+    if(url.startsWith('https://oauth2.googleapis.com/'))return json({access_token:'ya29.rollout-token'});
+    if(url.endsWith('/edits'))return json({id:'e1'});
+    if(url.endsWith('/edits/e1/tracks'))return json({tracks:[productionTrack,{track:'beta',releases:[{versionCodes:['47'],status:'halted',userFraction:0.2}]}]});
+    if(url.endsWith('/edits/e1/tracks/production')&&method==='GET')return json(productionTrack);
+    return method==='DELETE'?new Response('',{status:204}):json({});
+  }) as unknown as typeof fetch;
+  const lines:string[]=[];const controller=new ProjectBuildController({appendLine:(line:string)=>lines.push(line),show(){}} as any,undefined,{secrets,fetch:google});
+  selectedFolder=root;selectedFolders=undefined;approvals=[];afterApproval=undefined;vscode.workspace.isTrusted=true;vscode.env.remoteName=undefined;
+  let offered:string[]=[];
+  projectPicker=items=>{const release=items.find(item=>item.label?.startsWith('production'));if(release)return release;offered=items.map(item=>item.label);return items.find(item=>item.label==='Halt rollout');};
+  try {
+    await controller.select();
+    assert.ok(allRows(controller).some(row=>row.label==='Manage Google Play rollout…'&&row.command?.command==='mobileflow.managePlayRollout'));
+    inputs=['xyz.kennbuilds.app'];approval=undefined;await controller.managePlayRollout();
+    assert.deepEqual(offered,['Increase to 20%','Increase to 50%','Halt rollout','Complete rollout (100%)']);
+    assert.match(lastWarningDetail,/versionCode: 46\nNow: rolling out at 10%\nAfter: halted at 10%/);
+    assert.deepEqual(requests,['POST https://oauth2.googleapis.com/token','POST /edits','GET /edits/e1/tracks','DELETE /edits/e1']);
+
+    requests.length=0;inputs=['xyz.kennbuilds.app'];approval='Apply change';await controller.managePlayRollout();
+    assert.deepEqual(requests.filter(request=>!request.includes('oauth2')),['POST /edits','GET /edits/e1/tracks','DELETE /edits/e1','POST /edits','GET /edits/e1/tracks/production','PUT /edits/e1/tracks/production','POST /edits/e1:commit']);
+    assert.ok(allRows(controller).some(row=>row.label==='Google Play rollout updated'));
+    assert.match(lines.join('\n'),/xyz\.kennbuilds\.app production versionCode 46: halted at 10%/);assert.ok(!lines.join('\n').includes('ya29.rollout-token'));
+  } finally { projectPicker=undefined;inputs=[];approval=undefined;controller.dispose(); await rm(root,{recursive:true,force:true}); }
+});
