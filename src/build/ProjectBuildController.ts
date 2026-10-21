@@ -2,21 +2,41 @@ import * as vscode from 'vscode';
 import { basename, isAbsolute, join, relative } from 'node:path';
 import { homedir } from 'node:os';
 import { readFile, realpath, stat, writeFile } from 'node:fs/promises';
-import { BuildVariant, BuildProject, detectBuildProject, findBuildApks, planBuild, planExpoAndroidSetup, planFlutterGradleRelease } from './projectBuild';
+import { BuildPlan, BuildVariant, BuildProject, detectBuildProject, findBuildApks, planBuild, planExpoAndroidSetup, planFlutterGradleRelease } from './projectBuild';
 import { BuildTaskRunner } from './BuildTaskRunner';
 import { inspectReleaseSetup, releaseReport, releaseSummary, ReleaseSetup } from './releaseSetup';
-import { BumpKind, bumpVersionName, planVersionBump, ReleaseRecord, reuseWarning } from './versionBump';
+import { BumpKind, bumpVersionName, planVersionBump, ReleaseRecord, reuseWarning, VersionBumpPlan } from './versionBump';
 import { CommandCancelled, ProcessExecutor, ProcessRunner } from '../utils/processRunner';
 import { ArtifactSignature, findSignatureTools, SignatureTools, signatureLabel, signatureReport, verifyArtifact } from './artifactSignature';
+import { Fetch } from '../publish/googleAuth';
+import { managePlayAccess, manageRollout, publishToPlay } from '../publish/playPublishFlow';
+import { describeReleaseStep, ReleaseStep, runReleasePipeline, validateReleasePipeline } from '../workflows/releasePipeline';
 import { createUploadKeystore, deleteSigningProfile, injectedSigningEnv, inspectKeystore, loadSigningProfile, saveSigningProfile, SecretStore, SigningProfile } from './signingProfile';
 
 interface BuildRow { label: string; description?: string; icon: string; command?: vscode.Command; folder?: string; projectNode?: boolean }
 interface UploadKeySummary { alias: string; sha256: string; storeFile: string }
+interface PreparedBuild {
+  project: BuildProject; variant: BuildVariant; mode: 'debug' | 'release'; format: 'APK' | 'AAB'; buildName: string; button: string;
+  plan: BuildPlan; command: string; location: string; profile?: SigningProfile; viaGradle: boolean; detail: string;
+}
+export interface ReleasePipelineOutcome {
+  state: 'succeeded' | 'failed' | 'cancelled';
+  steps: { type: ReleaseStep['type']; state: string; message?: string }[];
+  outputs: string[];
+}
 /** Only non-secret fields reach the tree. */
 const summarize = (profile?: SigningProfile): UploadKeySummary | undefined => profile && { alias: profile.alias, sha256: profile.sha256, storeFile: profile.storeFile };
 interface FolderEntry { root: string; project?: BuildProject; release?: ReleaseSetup; uploadKey?: UploadKeySummary; signatures?: Record<string, ArtifactSignature>; status: string; artifacts: string[]; available: boolean }
 export interface ProjectFolderStore { get(): unknown; set(folders: string[]): PromiseLike<void> }
 export interface ReleaseHistoryStore { get(): unknown; set(history: Record<string, ReleaseRecord>): PromiseLike<void> }
+/** Optional services; tests replace processes, tools and network access. */
+export interface ProjectBuildOptions {
+  processes?: ProcessExecutor;
+  findTools?: (sdkPath?: string) => Promise<SignatureTools>;
+  history?: ReleaseHistoryStore;
+  secrets?: SecretStore;
+  fetch?: Fetch;
+}
 type FolderTarget = vscode.Uri | BuildRow;
 export class ProjectBuildController implements vscode.TreeDataProvider<BuildRow>, vscode.Disposable {
   private readonly changed = new vscode.EventEmitter<void>();
@@ -30,10 +50,13 @@ export class ProjectBuildController implements vscode.TreeDataProvider<BuildRow>
   private cancelled = false;
   private readonly ownsProcesses: boolean;
   private readonly processes: ProcessExecutor & { dispose?: () => void };
-  constructor(private readonly output: vscode.OutputChannel, private readonly store?: ProjectFolderStore, processes?: ProcessExecutor,
-    private readonly findTools: (sdkPath?: string) => Promise<SignatureTools> = findSignatureTools, private readonly history?: ReleaseHistoryStore,
-    private readonly secrets?: SecretStore) {
-    this.ownsProcesses = !processes; this.processes = processes ?? new ProcessRunner();
+  private readonly findTools: (sdkPath?: string) => Promise<SignatureTools>;
+  private readonly history?: ReleaseHistoryStore;
+  private readonly secrets?: SecretStore;
+  private readonly fetchImpl?: Fetch;
+  constructor(private readonly output: vscode.OutputChannel, private readonly store?: ProjectFolderStore, options: ProjectBuildOptions = {}) {
+    this.ownsProcesses = !options.processes; this.processes = options.processes ?? new ProcessRunner();
+    this.findTools = options.findTools ?? findSignatureTools; this.history = options.history; this.secrets = options.secrets; this.fetchImpl = options.fetch;
   }
   private key(root: string): string { return process.platform === 'win32' ? root.toLowerCase() : root; }
   getChildren(parent?: BuildRow): BuildRow[] {
@@ -57,7 +80,7 @@ export class ProjectBuildController implements vscode.TreeDataProvider<BuildRow>
       ...(!entry.available ? [{label:'Folder unavailable; add its new location',icon:'info'}]
         : !entry.project ? [{label:'Building requires an app project root',icon:'info'}]
         : [action(entry.project.needsAndroidSetup ? 'Prepare Android & build APK…' : 'Build APK · Debug', 'play', 'mobileflow.buildProject')]),
-      ...(entry.available && entry.project ? [action('Build APK · Release', 'package', 'mobileflow.buildReleaseApk'), action('Build AAB · Release (Google Play)', 'package', 'mobileflow.buildReleaseAab'), action('Bump version…', 'arrow-up', 'mobileflow.bumpVersion')] : []),
+      ...(entry.available && entry.project ? [action('Build APK · Release', 'package', 'mobileflow.buildReleaseApk'), action('Build AAB · Release (Google Play)', 'package', 'mobileflow.buildReleaseAab'), action('Bump version…', 'arrow-up', 'mobileflow.bumpVersion'), ...(this.secrets ? [action('Publish to Google Play…', 'cloud-upload', 'mobileflow.publishToPlay'), action('Manage Google Play rollout…', 'settings-gear', 'mobileflow.managePlayRollout')] : [])] : []),
       ...(entry.available && entry.project?.needsAndroidSetup ? [action('Prepare Expo Android project…', 'tools', 'mobileflow.prepareAndroidProject')] : []),
       ...entry.artifacts.map(file => {
         const signature = entry.signatures?.[file];
@@ -171,46 +194,58 @@ export class ProjectBuildController implements vscode.TreeDataProvider<BuildRow>
         const prepared = await this.generateAndroid(entry, project); if (!prepared) return;
         project = prepared; entry.project = project;
       }
-      const format = variant === 'release-aab' ? 'AAB' : 'APK';
-      const mode = variant === 'debug-apk' ? 'debug' : 'release';
-      const buildName = `${mode} ${format}`;
-      const button = `Build ${format}`;
-      const sdkPath = vscode.workspace.getConfiguration('mobileflow').get<string>('sdkPath');
-      const profile = mode === 'release' ? await this.signingProfile(project.root) : undefined;
-      if (profile && !await stat(profile.storeFile).then(file => file.isFile(), () => false)) throw new Error(`The upload keystore for this project was not found: ${profile.storeFile}. Choose Set up release signing… to select it again.`);
-      // `flutter build` does not forward injected signing to Gradle, so keyed Flutter releases run the Gradle wrapper.
-      const viaGradle = !!profile && project.kind === 'Flutter';
-      const plan = viaGradle ? await planFlutterGradleRelease(project, variant, process.platform, sdkPath) : await planBuild(project, process.platform, process.env, sdkPath, variant);
-      const command = [plan.command, ...plan.args].join(' ');
-      entry.release = await this.inspectRelease(project); this.changed.fire();
-      const reused = mode === 'release' ? reuseWarning(entry.release?.versionCode, this.releaseHistory(project.root)) : undefined;
-      // Passwords travel only in the task environment; the command line and logs show none of them.
-      if (profile) plan.env = { ...plan.env, ...injectedSigningEnv(profile) };
-      const signing = (profile
-        ? `Upload key from MobileFlow: "${profile.alias}" in ${profile.storeFile}\nCertificate SHA-256: ${profile.sha256}\nIt overrides the project’s signingConfig for this build only. Passwords are passed through the task environment and are not shown.`
-        : 'Release builds use the project’s existing signing configuration:\n' + (entry.release ? releaseReport(entry.release).filter(line => !line.startsWith('Version:')).join('\n') : 'Release signing could not be inspected.'))
-        + (reused ? `\nWarning: ${reused}` : '');
-      const decision = await vscode.window.showWarningMessage(`Build ${project.kind} Android ${buildName}?`, { modal: true,
-        detail: `Project: ${project.root}\nWorking folder: ${plan.directory}\nAndroid SDK: ${plan.env?.ANDROID_HOME ?? 'inherited environment or project configuration'}\nCommand: ${command}\n\nOnly continue if you trust this folder and its build scripts. The build executes project and dependency code, writes build outputs and may download Gradle/SDK dependencies. MobileFlow does not install global tools or install, launch or clear apps on devices.${mode === 'release' ? '\n' + signing + '\nThe signature of each output is checked after the build. An AAB cannot be installed directly on a device. Nothing is uploaded or published.' : ''}${(mode === 'debug' && (project.kind === 'React Native' || project.kind === 'Expo')) ? '\nReact Native debug apps normally require Metro when launched. Metro is not started by this build.' : ''}` }, button);
-      if (decision !== button || this.stopped || this.cancelled) return;
-      this.requireLocalTrust(); entry.status = `Building ${buildName}…`; this.changed.fire();
-      this.output.appendLine(`\n${new Date().toISOString()} — ${project.kind} Android ${buildName} build\nProject: ${project.root}\nWorking folder: ${plan.directory}\nAndroid SDK: ${plan.env?.ANDROID_HOME ?? 'inherited environment or project configuration'}\nCommand: ${command}\nCompiler output: MobileFlow task terminal.`);
-      await this.runner.run(plan); if (this.stopped || this.cancelled) return;
-      if (mode === 'release') await this.recordRelease(project.root, entry.release);
-      entry.artifacts = await findBuildApks(project, variant, viaGradle); entry.signatures = undefined; if (this.stopped || this.cancelled) return;
-      entry.status = entry.artifacts.length ? 'Build succeeded' : `Build succeeded · locate ${format} in terminal`;
-      this.output.appendLine(`Build exited successfully.${entry.artifacts.length ? `\n${format} outputs:\n${entry.artifacts.join('\n')}` : `\nNo ${format} found in conventional app output folders. Check the task terminal for custom module or variant outputs.`}`);
-      if (mode === 'release' && entry.artifacts.length) { entry.status = 'Checking signature…'; this.changed.fire(); await this.checkSignatures(entry, profile?.sha256); entry.status = 'Build succeeded'; if (this.stopped || this.cancelled) return; }
-      if (entry.artifacts.length) {
-        const artifact = entry.artifacts[0];
-        const checked: ArtifactSignature[] = Object.values(entry.signatures ?? {});
-        const signing = mode === 'debug' ? 'Debug builds use the debug key.'
-          : !checked.length ? 'The signature could not be checked; see the build output.'
-          : checked.every(signature => signature.status === 'release') ? 'Signed with a release key; see the build output for the SHA-256 fingerprint.'
-          : `Warning: ${[...new Set(checked.filter(signature => signature.status !== 'release').map(signatureLabel))].join(', ')}. Google Play will not accept it.`;
-        void vscode.window.showInformationMessage(`Android ${buildName} build succeeded. ${entry.artifacts.length} ${format} output(s) found. ${signing}`, `Show ${format}`).then(choice => { if (choice === `Show ${format}` && !this.stopped) void this.reveal(artifact); });
-      } else void vscode.window.showInformationMessage(`Build succeeded; check the task terminal for ${format} locations.`);
+      const prepared = await this.prepareBuild(entry, project, variant);
+      const decision = await vscode.window.showWarningMessage(`Build ${project.kind} Android ${prepared.buildName}?`, { modal: true, detail: prepared.detail }, prepared.button);
+      if (decision !== prepared.button || this.stopped || this.cancelled) return;
+      if (await this.executeBuild(entry, prepared)) this.notifyBuild(entry, prepared);
     }, 'Build failed');
+  }
+  /** Every check and the confirmation text for a build, without asking anything or running anything. */
+  private async prepareBuild(entry: FolderEntry, project: BuildProject, variant: BuildVariant): Promise<PreparedBuild> {
+    const format = variant === 'release-aab' ? 'AAB' : 'APK';
+    const mode = variant === 'debug-apk' ? 'debug' : 'release';
+    const sdkPath = vscode.workspace.getConfiguration('mobileflow').get<string>('sdkPath');
+    const profile = mode === 'release' ? await this.signingProfile(project.root) : undefined;
+    if (profile && !await stat(profile.storeFile).then(file => file.isFile(), () => false)) throw new Error(`The upload keystore for this project was not found: ${profile.storeFile}. Choose Set up release signing… to select it again.`);
+    // `flutter build` does not forward injected signing to Gradle, so keyed Flutter releases run the Gradle wrapper.
+    const viaGradle = !!profile && project.kind === 'Flutter';
+    const plan = viaGradle ? await planFlutterGradleRelease(project, variant, process.platform, sdkPath) : await planBuild(project, process.platform, process.env, sdkPath, variant);
+    const command = [plan.command, ...plan.args].join(' ');
+    entry.release = await this.inspectRelease(project); this.changed.fire();
+    const reused = mode === 'release' ? reuseWarning(entry.release?.versionCode, this.releaseHistory(project.root)) : undefined;
+    // Passwords travel only in the task environment; the command line and logs show none of them.
+    if (profile) plan.env = { ...plan.env, ...injectedSigningEnv(profile) };
+    const signing = (profile
+      ? `Upload key from MobileFlow: "${profile.alias}" in ${profile.storeFile}\nCertificate SHA-256: ${profile.sha256}\nIt overrides the project’s signingConfig for this build only. Passwords are passed through the task environment and are not shown.`
+      : 'Release builds use the project’s existing signing configuration:\n' + (entry.release ? releaseReport(entry.release).filter(line => !line.startsWith('Version:')).join('\n') : 'Release signing could not be inspected.'))
+      + (reused ? `\nWarning: ${reused}` : '');
+    const location = `Working folder: ${plan.directory}\nAndroid SDK: ${plan.env?.ANDROID_HOME ?? 'inherited environment or project configuration'}\nCommand: ${command}`;
+    const detail = `Project: ${project.root}\n${location}\n\nOnly continue if you trust this folder and its build scripts. The build executes project and dependency code, writes build outputs and may download Gradle/SDK dependencies. MobileFlow does not install global tools or install, launch or clear apps on devices.${mode === 'release' ? '\n' + signing + '\nThe signature of each output is checked after the build. An AAB cannot be installed directly on a device. Nothing is uploaded or published.' : ''}${(mode === 'debug' && (project.kind === 'React Native' || project.kind === 'Expo')) ? '\nReact Native debug apps normally require Metro when launched. Metro is not started by this build.' : ''}`;
+    return { project, variant, mode, format, buildName: `${mode} ${format}`, button: `Build ${format}`, plan, command, location, profile, viaGradle, detail };
+  }
+  /** Runs a confirmed build and checks release signatures. Returns false when stopped or cancelled. */
+  private async executeBuild(entry: FolderEntry, prepared: PreparedBuild): Promise<boolean> {
+    const { project, mode, format, buildName, plan, profile } = prepared;
+    this.requireLocalTrust(); entry.status = `Building ${buildName}…`; this.changed.fire();
+    this.output.appendLine(`\n${new Date().toISOString()} — ${project.kind} Android ${buildName} build\nProject: ${project.root}\n${prepared.location}\nCompiler output: MobileFlow task terminal.`);
+    await this.runner.run(plan); if (this.stopped || this.cancelled) return false;
+    if (mode === 'release') await this.recordRelease(project.root, entry.release);
+    entry.artifacts = await findBuildApks(project, prepared.variant, prepared.viaGradle); entry.signatures = undefined; if (this.stopped || this.cancelled) return false;
+    entry.status = entry.artifacts.length ? 'Build succeeded' : `Build succeeded · locate ${format} in terminal`;
+    this.output.appendLine(`Build exited successfully.${entry.artifacts.length ? `\n${format} outputs:\n${entry.artifacts.join('\n')}` : `\nNo ${format} found in conventional app output folders. Check the task terminal for custom module or variant outputs.`}`);
+    if (mode === 'release' && entry.artifacts.length) { entry.status = 'Checking signature…'; this.changed.fire(); await this.checkSignatures(entry, profile?.sha256); entry.status = 'Build succeeded'; if (this.stopped || this.cancelled) return false; }
+    return true;
+  }
+  private notifyBuild(entry: FolderEntry, prepared: PreparedBuild): void {
+    const { mode, format, buildName } = prepared;
+    if (!entry.artifacts.length) { void vscode.window.showInformationMessage(`Build succeeded; check the task terminal for ${format} locations.`); return; }
+    const artifact = entry.artifacts[0];
+    const checked: ArtifactSignature[] = Object.values(entry.signatures ?? {});
+    const signing = mode === 'debug' ? 'Debug builds use the debug key.'
+      : !checked.length ? 'The signature could not be checked; see the build output.'
+      : checked.every(signature => signature.status === 'release') ? 'Signed with a release key; see the build output for the SHA-256 fingerprint.'
+      : `Warning: ${[...new Set(checked.filter(signature => signature.status !== 'release').map(signatureLabel))].join(', ')}. Google Play will not accept it.`;
+    void vscode.window.showInformationMessage(`Android ${buildName} build succeeded. ${entry.artifacts.length} ${format} output(s) found. ${signing}`, `Show ${format}`).then(choice => { if (choice === `Show ${format}` && !this.stopped) void this.reveal(artifact); });
   }
   private async generateAndroid(entry: FolderEntry, project: BuildProject): Promise<BuildProject | undefined> {
     const plan = await planExpoAndroidSetup(project); if (this.stopped || this.cancelled) return;
@@ -279,15 +314,109 @@ export class ProjectBuildController implements vscode.TreeDataProvider<BuildRow>
       const decision = await vscode.window.showWarningMessage(`Update ${basename(project.root)} to version ${plan.to.name} (${plan.to.code})?`, { modal: true,
         detail: `From: ${plan.from.name ?? 'unknown'} (${plan.from.code ?? 'no versionCode'})\nTo: ${plan.to.name} (${plan.to.code})\n${history ? `Highest versionCode built for release here: ${history.versionCode} (${history.builtAt.slice(0, 10)})\n` : ''}\nFiles to change (version lines only):\n${plan.edits.map(edit => edit.file).join('\n')}\n\nCommit or back up first if you want to undo this easily.` }, 'Update version');
       if (decision !== 'Update version' || this.stopped || this.cancelled) return;
-      this.requireLocalTrust();
-      // Refuse to overwrite a file that changed while the dialog was open.
-      for (const edit of plan.edits) if (await readFile(edit.file, 'utf8') !== edit.before) throw new Error(`${edit.file} changed while the version update was pending. Nothing was written; try again.`);
-      for (const edit of plan.edits) await writeFile(edit.file, edit.after, 'utf8');
-      entry.release = await this.inspectRelease(project);
-      entry.status = `Version ${plan.to.name} (${plan.to.code})`;
-      this.output.appendLine(`\nVersion updated for ${project.root}: ${plan.from.name ?? 'unknown'} (${plan.from.code ?? '-'}) → ${plan.to.name} (${plan.to.code})\n${plan.edits.map(edit => `Changed: ${edit.file}`).join('\n')}`);
+      await this.writeVersionBump(entry, project, plan);
       void vscode.window.showInformationMessage(`Version updated to ${plan.to.name} (${plan.to.code}).`);
     }, 'Version update failed');
+  }
+  /**
+   * Runs a release pipeline on one project after a single confirmation that lists every step.
+   * All planning (bump, build prerequisites, signing) happens before anything changes.
+   */
+  async runReleasePipeline(input: unknown, target?: FolderTarget): Promise<ReleasePipelineOutcome | undefined> {
+    const pipeline = validateReleasePipeline(input);
+    let outcome: ReleasePipelineOutcome | undefined;
+    await this.operate(target, async entry => {
+      const project = await detectBuildProject(entry.root); entry.project = project;
+      if (project.needsAndroidSetup) throw new Error('Prepare the Expo Android project first (Prepare Expo Android project…). Release pipelines never generate native files.');
+      const bumpStep = pipeline.steps.find((step): step is Extract<ReleaseStep, { type: 'bumpVersion' }> => step.type === 'bumpVersion');
+      const bumpPlan = bumpStep ? await planVersionBump(project, bumpStep.bump, this.releaseHistory(project.root)) : undefined;
+      const previews = new Map<string, PreparedBuild>();
+      for (const step of pipeline.steps) if (step.type === 'build') previews.set(step.variant, await this.prepareBuild(entry, project, step.variant));
+      const first = [...previews.values()][0];
+      const lines = pipeline.steps.map((step, index) => `${index + 1}. ${describeReleaseStep(step)}${step.type === 'bumpVersion' && bumpPlan
+        ? `: ${bumpPlan.from.name ?? '?'} (${bumpPlan.from.code ?? '-'}) → ${bumpPlan.to.name} (${bumpPlan.to.code}), editing ${bumpPlan.edits.map(edit => basename(edit.file)).join(', ')}`
+        : step.type === 'build' ? `: ${previews.get(step.variant)!.command}` : step.type === 'verifySignature' ? ': every output must be signed with a release key' : ''}`);
+      const signing = first ? first.detail.slice(first.detail.indexOf('\nOnly continue')) : '';
+      const decision = await vscode.window.showWarningMessage(`Run “${pipeline.name}” on ${basename(project.root)}?`, { modal: true,
+        detail: `Project: ${project.root}\n\n${lines.join('\n')}\n${signing}\n\nSteps run in order and stop at the first failure. You can cancel from the progress notification.` }, 'Run pipeline');
+      if (decision !== 'Run pipeline' || this.stopped || this.cancelled) return;
+      this.requireLocalTrust();
+      this.output.appendLine(`\n${new Date().toISOString()} — release pipeline “${pipeline.name}” on ${project.root}\n${lines.join('\n')}`);
+      const outputs: string[] = [], signatures: Record<string, ArtifactSignature> = {};
+      const result = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: pipeline.name, cancellable: true }, async (progress, cancellation) => {
+        const abort = new AbortController();
+        cancellation.onCancellationRequested(() => { abort.abort(); this.cancel(); });
+        const stopIfCancelled = () => { if (this.cancelled || this.stopped) { abort.abort(); throw new CommandCancelled(); } };
+        return runReleasePipeline(pipeline, {
+          bumpVersion: async () => { await this.writeVersionBump(entry, project, bumpPlan!); return `${bumpPlan!.to.name} (${bumpPlan!.to.code})`; },
+          build: async variant => {
+            // Planned again after the bump, so the build sees the new version and current signing setup.
+            const prepared = await this.prepareBuild(entry, project, variant);
+            if (!await this.executeBuild(entry, prepared)) stopIfCancelled();
+            stopIfCancelled();
+            outputs.push(...entry.artifacts); Object.assign(signatures, entry.signatures ?? {});
+            if (!entry.artifacts.length) throw new Error(`The build succeeded but no ${prepared.format} was found in the conventional output folders.`);
+            return `${entry.artifacts.length} ${prepared.format} output(s)`;
+          },
+          verifySignature: async () => {
+            const unchecked = outputs.filter(file => !signatures[file]);
+            if (unchecked.length) throw new Error(`Signatures could not be checked for ${unchecked.map(file => basename(file)).join(', ')}. Install a JDK and Android SDK Build-Tools; see the build output.`);
+            const bad = outputs.filter(file => signatures[file].status !== 'release');
+            if (bad.length) throw new Error(bad.map(file => `${basename(file)}: ${signatureLabel(signatures[file])}${signatures[file].detail ? ` (${signatures[file].detail})` : ''}`).join('; '));
+            const fingerprints = [...new Set(outputs.map(file => signatures[file].sha256).filter(Boolean))];
+            return `${outputs.length} output(s) signed with a release key${fingerprints.length === 1 ? ` (SHA-256 ${fingerprints[0]!.slice(0, 23)}…)` : ''}`;
+          }
+        }, abort.signal, step => {
+          if (step.state === 'running') progress.report({ message: `${step.index + 1}/${pipeline.steps.length} ${describeReleaseStep(step.step)}` });
+          else this.output.appendLine(`Step ${step.index + 1} ${describeReleaseStep(step.step)}: ${step.state}${step.message ? ` — ${step.message}` : ''}`);
+        });
+      });
+      entry.artifacts = outputs; entry.signatures = signatures;
+      entry.status = result.state === 'succeeded' ? `${pipeline.name}: succeeded` : `${pipeline.name}: ${result.state} at step ${result.steps.length}`;
+      outcome = { state: result.state, steps: result.steps.map(step => ({ type: step.step.type, state: step.state, message: step.message })), outputs };
+      const message = `${pipeline.name}: ${result.state}. ${result.steps.filter(step => step.state === 'succeeded').length}/${pipeline.steps.length} steps completed.${result.error ? ` ${result.error}` : ''}`;
+      if (result.state === 'failed') void vscode.window.showErrorMessage(message); else void vscode.window.showInformationMessage(message);
+    }, 'Release pipeline failed');
+    return outcome;
+  }
+  private async writeVersionBump(entry: FolderEntry, project: BuildProject, plan: VersionBumpPlan): Promise<void> {
+    this.requireLocalTrust();
+    // Refuse to overwrite a file that changed while the confirmation was open.
+    for (const edit of plan.edits) if (await readFile(edit.file, 'utf8') !== edit.before) throw new Error(`${edit.file} changed while the version update was pending. Nothing was written; try again.`);
+    for (const edit of plan.edits) await writeFile(edit.file, edit.after, 'utf8');
+    entry.release = await this.inspectRelease(project);
+    entry.status = `Version ${plan.to.name} (${plan.to.code})`;
+    this.output.appendLine(`\nVersion updated for ${project.root}: ${plan.from.name ?? 'unknown'} (${plan.from.code ?? '-'}) → ${plan.to.name} (${plan.to.code})\n${plan.edits.map(edit => `Changed: ${edit.file}`).join('\n')}`);
+  }
+  /** Uploads a release AAB to Google Play. All prompts and checks run before any network request. */
+  async publishToPlay(target?: FolderTarget): Promise<void> {
+    await this.operate(target, async entry => {
+      if (!this.secrets) throw new Error('Secure storage is unavailable, so MobileFlow cannot keep Google Play credentials.');
+      const project = await detectBuildProject(entry.root); entry.project = project;
+      const built = entry.artifacts.filter(file => /\.aab$/i.test(file));
+      const bundles = built.length ? built : await findBuildApks(project, 'release-aab');
+      const release = await this.inspectRelease(project), key = await this.signingProfile(project.root);
+      const sdkPath = vscode.workspace.getConfiguration('mobileflow').get<string>('sdkPath');
+      const result = await publishToPlay({ project, bundles, versionCode: release?.versionCode, uploadKeySha256: key?.sha256, secrets: this.secrets, output: this.output, fetch: this.fetchImpl,
+        verify: async file => {
+          try { return await verifyArtifact(file, await this.findTools(sdkPath), this.processes); }
+          catch (error) { this.output.appendLine(`Local signature check skipped: ${error instanceof Error ? error.message : String(error)}`); }
+        } });
+      if (result) entry.status = `Published ${result.versionCode} to Play ${result.track}`;
+    }, 'Publish failed');
+  }
+  async managePlayRollout(target?: FolderTarget): Promise<void> {
+    await this.operate(target, async entry => {
+      if (!this.secrets) throw new Error('Secure storage is unavailable, so MobileFlow cannot keep Google Play credentials.');
+      const project = await detectBuildProject(entry.root); entry.project = project;
+      const summary = await manageRollout({ project, secrets: this.secrets, output: this.output, fetch: this.fetchImpl });
+      if (summary) entry.status = 'Google Play rollout updated';
+    }, 'Rollout change failed');
+  }
+  async managePlayAccess(): Promise<void> {
+    if (this.stopped) return;
+    try { if (!this.secrets) throw new Error('Secure storage is unavailable.'); await managePlayAccess(this.secrets, this.output); }
+    catch (error) { this.report(error); }
   }
   /** Read-only signature check of built outputs. Missing tools skip the check instead of failing the build. */
   private async checkSignatures(entry: FolderEntry, expectedSha256?: string): Promise<void> {

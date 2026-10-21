@@ -221,6 +221,30 @@
         "title": "Set Up Android Release Signing",
         "category": "MobileFlow",
         "icon": "$(key)"
+      },
+      {
+        "command": "mobileflow.publishToPlay",
+        "title": "Publish to Google Play",
+        "category": "MobileFlow",
+        "icon": "$(cloud-upload)"
+      },
+      {
+        "command": "mobileflow.managePlayAccess",
+        "title": "Manage Google Play Access",
+        "category": "MobileFlow",
+        "icon": "$(account)"
+      },
+      {
+        "command": "mobileflow.managePlayRollout",
+        "title": "Manage Google Play Rollout",
+        "category": "MobileFlow",
+        "icon": "$(settings-gear)"
+      },
+      {
+        "command": "mobileflow.runReleasePipeline",
+        "title": "Run Release Pipeline",
+        "category": "MobileFlow",
+        "icon": "$(rocket)"
       }
     ],
     "viewsContainers": {
@@ -334,6 +358,11 @@
         {
           "command": "mobileflow.runWorkflow",
           "when": "view == mobileflow.workflows && (viewItem == mobileflow.workflow || viewItem == mobileflow.savedWorkflow)",
+          "group": "inline"
+        },
+        {
+          "command": "mobileflow.runReleasePipeline",
+          "when": "view == mobileflow.workflows && viewItem == mobileflow.releasePipeline",
           "group": "inline"
         },
         {

@@ -23,7 +23,9 @@ import { AndroidWorkflowActions } from './platforms/android/AndroidWorkflowActio
 import { DeviceOperationCoordinator } from './workflows/DeviceOperationCoordinator';
 import { WorkflowEngine } from './workflows/WorkflowEngine';
 import { WorkflowStore } from './workflows/WorkflowStore';
-import { WorkflowTreeProvider } from './views/WorkflowTreeProvider';
+import { WorkflowItem, WorkflowTreeProvider } from './views/WorkflowTreeProvider';
+import { ReleasePipelineStore } from './workflows/releasePipeline';
+import { builtinWorkflows } from './workflows/builtins';
 import { registerWorkflowCommands } from './commands/workflowCommands';
 import { WorkflowRunService } from './workflows/WorkflowRunService';
 import { WorkflowEditorPanel } from './editor/WorkflowEditorPanel';
@@ -38,7 +40,7 @@ export function activate(context: vscode.ExtensionContext): void {
   const logOutput = vscode.window.createOutputChannel('MobileFlow Logcat');
   const buildOutput = vscode.window.createOutputChannel('MobileFlow Build');
   const projectBuild = new ProjectBuildController(buildOutput, { get: () => profileStorage.get('mobileflow.projectFolders.v1'), set: folders => profileStorage.update('mobileflow.projectFolders.v1', folders) },
-    undefined, undefined, { get: () => profileStorage.get('mobileflow.releaseHistory.v1'), set: history => profileStorage.update('mobileflow.releaseHistory.v1', history) }, context.secrets);
+    { history: { get: () => profileStorage.get('mobileflow.releaseHistory.v1'), set: history => profileStorage.update('mobileflow.releaseHistory.v1', history) }, secrets: context.secrets });
   const projectBuildView = vscode.window.createTreeView('mobileflow.projectBuild', { treeDataProvider: projectBuild });
   context.subscriptions.push(buildOutput, projectBuild, projectBuildView,
     vscode.commands.registerCommand('mobileflow.selectBuildProject', () => projectBuild.select()),
@@ -52,6 +54,9 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand('mobileflow.verifyArtifactSignature', () => projectBuild.verifySignature()),
     vscode.commands.registerCommand('mobileflow.bumpVersion', (folder) => projectBuild.bumpVersion(folder)),
     vscode.commands.registerCommand('mobileflow.setUpSigning', (folder) => projectBuild.setUpSigning(folder)),
+    vscode.commands.registerCommand('mobileflow.publishToPlay', (folder) => projectBuild.publishToPlay(folder)),
+    vscode.commands.registerCommand('mobileflow.managePlayAccess', () => projectBuild.managePlayAccess()),
+    vscode.commands.registerCommand('mobileflow.managePlayRollout', (folder) => projectBuild.managePlayRollout(folder)),
     vscode.commands.registerCommand('mobileflow.cancelProjectBuild', () => projectBuild.cancel()),
     vscode.commands.registerCommand('mobileflow.showBuildOutput', () => projectBuild.showOutput()),
     vscode.commands.registerCommand('mobileflow.revealBuildArtifact', (file: unknown) => projectBuild.reveal(file)));
@@ -83,7 +88,11 @@ export function activate(context: vscode.ExtensionContext): void {
   const workflowStore = new WorkflowStore(
     { get: () => profileStorage.get('mobileflow.workflows.v1'), set: value => profileStorage.update('mobileflow.workflows.v1', value) },
     { get: () => profileStorage.get('mobileflow.workflows.v2'), set: value => profileStorage.update('mobileflow.workflows.v2', value) });
-  const workflowTree = new WorkflowTreeProvider(workflowStore);
+  // Release pipelines act on project folders and are stored apart from device workflows.
+  const pipelineStore = new ReleasePipelineStore(
+    { get: () => profileStorage.get('mobileflow.releasePipelines.v1'), set: value => profileStorage.update('mobileflow.releasePipelines.v1', value) },
+    () => { try { return [...builtinWorkflows.map(item => item.id), ...workflowStore.list().map(item => item.id)]; } catch { return builtinWorkflows.map(item => item.id); } });
+  const workflowTree = new WorkflowTreeProvider(workflowStore, pipelineStore);
   const workflowView = vscode.window.createTreeView('mobileflow.workflows', { treeDataProvider: workflowTree });
   const workflowRuns = new WorkflowRunService(manager, workflows, output);
   const editor = new WorkflowEditorPanel(context, workflowStore, workflowRuns, workflowTree);
@@ -146,7 +155,15 @@ export function activate(context: vscode.ExtensionContext): void {
     view.onDidChangeVisibility(event => { if (event.visible) void refreshDevices(false); })
   );
   const stopCommands = registerDeviceCommands(context, manager, adb, emulators, logs, output, logOutput, () => refresh(false), coordinator);
-  const stopWorkflows = registerWorkflowCommands(context, manager, workflows, workflowStore, workflowTree, output, workflowRuns);
+  const stopWorkflows = registerWorkflowCommands(context, manager, workflows, workflowStore, workflowTree, output, workflowRuns, pipelineStore);
+  context.subscriptions.push(vscode.commands.registerCommand('mobileflow.runReleasePipeline', async (item?: WorkflowItem) => {
+    let pipeline = item?.pipeline;
+    if (!pipeline) {
+      const choice = await vscode.window.showQuickPick(workflowTree.pipelineItems().map(entry => ({ label: entry.name, description: entry.steps.join(' → '), entry })), { placeHolder: 'Choose a release pipeline' });
+      pipeline = choice?.entry.pipeline; if (!pipeline) return;
+    }
+    await projectBuild.runReleasePipeline(pipeline);
+  }));
   cleanup = () => { if (stopped) return; stopped = true; projectBuild.dispose(); editor.dispose(); stopWorkflows(); stopCommands(); monitor.dispose(); logs.dispose(); manager.dispose(); xtoolTransport.dispose(); runner.dispose(); };
   context.subscriptions.unshift({ dispose: () => cleanup?.() });
   context.subscriptions.push(workflows, workflowTree, workflowView, workflowView.onDidChangeVisibility(event => { if (event.visible) void refreshDevices(false); }));
