@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Release pipelines (#17): project-level pipelines (schema version 3) that bump the version, build a release APK/AAB and verify signatures after one confirmation listing every step, stopping at the first failure. Built-ins: Release AAB for Google Play, Release APK, Patch release (APK + AAB). Custom pipelines import as JSON and are stored apart from device workflows, which are unchanged.
 - Release readiness check (#11): each project shows its version, versionCode and release signing status (release key, debug key, unsigned or not generated), with issues such as debug-signed release builds or missing `key.properties` and keystore files. Available in the Build Projects tree, through **MobileFlow: Check Android Release Setup**, and in the release-build confirmation. Read-only; passwords are never shown.
 - Signature verification (#11): release builds now check each APK (`apksigner`) and AAB (`keytool`) and show release key, debug key, unsigned or invalid, with the certificate SHA-256 fingerprint. **MobileFlow: Verify APK/AAB Signature** checks any file. Missing Java or Build-Tools skips the check without failing the build.
 - Version bumps (#11): **Bump version…** raises the versionCode and optionally the patch, minor or major version in `pubspec.yaml`, `app.json` (with a generated Gradle file kept in step) or the app Gradle script, changing only the version lines after a confirmation. Successful release builds record their versionCode; bumps never reuse it, and the release-build confirmation warns when a versionCode was already used.

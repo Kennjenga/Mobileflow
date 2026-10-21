@@ -22,6 +22,19 @@
 <p>Only <code>install</code>, <code>launch</code>, <code>stop</code>, <code>screenshot</code>, <code>metadata</code> and <code>logs</code> are accepted. You cannot add shell commands, scripts, resetting or clearing data.</p>
 <table><tr><th>Job</th><th>Extra fields</th></tr><tr><td>install</td><td><code>apkPath</code>: an existing absolute local APK path, such as <code>C:\\builds\\app.apk</code> in JSON.</td></tr><tr><td>launch</td><td><code>packageId</code>: e.g. <code>com.example.app</code>. Optional <code>activity</code>: e.g. <code>.MainActivity</code>.</td></tr><tr><td>stop</td><td><code>packageId</code>: an installed app's package.</td></tr><tr><td>screenshot / metadata</td><td>No extra fields.</td></tr><tr><td>logs</td><td><code>lines</code>: a whole number from 1 to 1000.</td></tr></table>
 <p>A list has 1–20 jobs. Its id starts with a lowercase letter and uses lowercase letters, numbers or hyphens (up to 64 characters). Its name uses 1–100 printable characters. JSON files are limited to 64 KiB. Unknown fields and unsupported versions are rejected. Up to 100 lists can be saved. Existing ids are never overwritten; use a new id for a changed list. Lists are kept in this VS Code profile's global state, with no automatic workspace discovery or execution.</p>
+<h2>Release pipelines (version 3)</h2><p>A release pipeline prepares an app for the store. It runs on a <strong>project folder</strong>, not a phone. Steps can bump the version, build a release APK or AAB, and verify that every output is signed with a release key. Three ready-made pipelines appear in the Workflows view with a rocket icon. Use the run button on one (or <strong>MobileFlow: Run Release Pipeline</strong>), choose the project, and read the single confirmation, which lists every step with its version change and build command. Steps run in order and stop at the first failure.</p>
+<p>To save your own, import a JSON file like this with <strong>MobileFlow: Import and Save Workflow</strong>. Only <code>bumpVersion</code> (<code>build</code>, <code>patch</code>, <code>minor</code> or <code>major</code>), <code>build</code> (<code>release-apk</code> or <code>release-aab</code>) and <code>verifySignature</code> are allowed. A bump must come before any build, a verify needs a build before it, and each output type is built at most once.</p>
+<pre>{
+  "version": 3,
+  "kind": "release",
+  "id": "my-minor-release",
+  "name": "Minor release for Google Play",
+  "steps": [
+    { "type": "bumpVersion", "bump": "minor" },
+    { "type": "build", "variant": "release-aab" },
+    { "type": "verifySignature" }
+  ]
+}</pre>
 <h2>Where the pictures and notes go</h2><p>Each run gets a new folder under MobileFlow's local VS Code global storage, inside <code>workflow-runs</code>. Output prints each file's full path. Completed and partial files remain for inspection; MobileFlow does not delete them automatically. Metadata includes model, Android version and SDK level. Log capture reads existing logs once, up to the chosen entry count, with a 4 MiB output limit. Multi-line log entries can produce more physical text lines. It does not clear logs or stop your interactive Logcat stream.</p>
 <aside>Screenshots and logs can contain private information. Check them before sharing. Storage can grow over time. Manage old run folders yourself when you no longer need them.</aside>
 <h2>When something goes wrong</h2><p>Use the notification's <strong>Cancel</strong> button, or <strong>MobileFlow: Cancel All Workflows</strong>. MobileFlow waits for its own operation to stop and then releases the device. Other devices can have their own runs, but two operations cannot work on the same device together.</p>
