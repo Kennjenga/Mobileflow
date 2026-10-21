@@ -8,6 +8,8 @@ import { inspectReleaseSetup, releaseReport, releaseSummary, ReleaseSetup } from
 import { BumpKind, bumpVersionName, planVersionBump, ReleaseRecord, reuseWarning } from './versionBump';
 import { CommandCancelled, ProcessExecutor, ProcessRunner } from '../utils/processRunner';
 import { ArtifactSignature, findSignatureTools, SignatureTools, signatureLabel, signatureReport, verifyArtifact } from './artifactSignature';
+import { Fetch } from '../publish/googleAuth';
+import { managePlayAccess, publishToPlay } from '../publish/playPublishFlow';
 import { createUploadKeystore, deleteSigningProfile, injectedSigningEnv, inspectKeystore, loadSigningProfile, saveSigningProfile, SecretStore, SigningProfile } from './signingProfile';
 
 interface BuildRow { label: string; description?: string; icon: string; command?: vscode.Command; folder?: string; projectNode?: boolean }
@@ -17,6 +19,14 @@ const summarize = (profile?: SigningProfile): UploadKeySummary | undefined => pr
 interface FolderEntry { root: string; project?: BuildProject; release?: ReleaseSetup; uploadKey?: UploadKeySummary; signatures?: Record<string, ArtifactSignature>; status: string; artifacts: string[]; available: boolean }
 export interface ProjectFolderStore { get(): unknown; set(folders: string[]): PromiseLike<void> }
 export interface ReleaseHistoryStore { get(): unknown; set(history: Record<string, ReleaseRecord>): PromiseLike<void> }
+/** Optional services; tests replace processes, tools and network access. */
+export interface ProjectBuildOptions {
+  processes?: ProcessExecutor;
+  findTools?: (sdkPath?: string) => Promise<SignatureTools>;
+  history?: ReleaseHistoryStore;
+  secrets?: SecretStore;
+  fetch?: Fetch;
+}
 type FolderTarget = vscode.Uri | BuildRow;
 export class ProjectBuildController implements vscode.TreeDataProvider<BuildRow>, vscode.Disposable {
   private readonly changed = new vscode.EventEmitter<void>();
@@ -30,10 +40,13 @@ export class ProjectBuildController implements vscode.TreeDataProvider<BuildRow>
   private cancelled = false;
   private readonly ownsProcesses: boolean;
   private readonly processes: ProcessExecutor & { dispose?: () => void };
-  constructor(private readonly output: vscode.OutputChannel, private readonly store?: ProjectFolderStore, processes?: ProcessExecutor,
-    private readonly findTools: (sdkPath?: string) => Promise<SignatureTools> = findSignatureTools, private readonly history?: ReleaseHistoryStore,
-    private readonly secrets?: SecretStore) {
-    this.ownsProcesses = !processes; this.processes = processes ?? new ProcessRunner();
+  private readonly findTools: (sdkPath?: string) => Promise<SignatureTools>;
+  private readonly history?: ReleaseHistoryStore;
+  private readonly secrets?: SecretStore;
+  private readonly fetchImpl?: Fetch;
+  constructor(private readonly output: vscode.OutputChannel, private readonly store?: ProjectFolderStore, options: ProjectBuildOptions = {}) {
+    this.ownsProcesses = !options.processes; this.processes = options.processes ?? new ProcessRunner();
+    this.findTools = options.findTools ?? findSignatureTools; this.history = options.history; this.secrets = options.secrets; this.fetchImpl = options.fetch;
   }
   private key(root: string): string { return process.platform === 'win32' ? root.toLowerCase() : root; }
   getChildren(parent?: BuildRow): BuildRow[] {
@@ -57,7 +70,7 @@ export class ProjectBuildController implements vscode.TreeDataProvider<BuildRow>
       ...(!entry.available ? [{label:'Folder unavailable; add its new location',icon:'info'}]
         : !entry.project ? [{label:'Building requires an app project root',icon:'info'}]
         : [action(entry.project.needsAndroidSetup ? 'Prepare Android & build APK…' : 'Build APK · Debug', 'play', 'mobileflow.buildProject')]),
-      ...(entry.available && entry.project ? [action('Build APK · Release', 'package', 'mobileflow.buildReleaseApk'), action('Build AAB · Release (Google Play)', 'package', 'mobileflow.buildReleaseAab'), action('Bump version…', 'arrow-up', 'mobileflow.bumpVersion')] : []),
+      ...(entry.available && entry.project ? [action('Build APK · Release', 'package', 'mobileflow.buildReleaseApk'), action('Build AAB · Release (Google Play)', 'package', 'mobileflow.buildReleaseAab'), action('Bump version…', 'arrow-up', 'mobileflow.bumpVersion'), ...(this.secrets ? [action('Publish to Google Play…', 'cloud-upload', 'mobileflow.publishToPlay')] : [])] : []),
       ...(entry.available && entry.project?.needsAndroidSetup ? [action('Prepare Expo Android project…', 'tools', 'mobileflow.prepareAndroidProject')] : []),
       ...entry.artifacts.map(file => {
         const signature = entry.signatures?.[file];
@@ -288,6 +301,28 @@ export class ProjectBuildController implements vscode.TreeDataProvider<BuildRow>
       this.output.appendLine(`\nVersion updated for ${project.root}: ${plan.from.name ?? 'unknown'} (${plan.from.code ?? '-'}) → ${plan.to.name} (${plan.to.code})\n${plan.edits.map(edit => `Changed: ${edit.file}`).join('\n')}`);
       void vscode.window.showInformationMessage(`Version updated to ${plan.to.name} (${plan.to.code}).`);
     }, 'Version update failed');
+  }
+  /** Uploads a release AAB to Google Play. All prompts and checks run before any network request. */
+  async publishToPlay(target?: FolderTarget): Promise<void> {
+    await this.operate(target, async entry => {
+      if (!this.secrets) throw new Error('Secure storage is unavailable, so MobileFlow cannot keep Google Play credentials.');
+      const project = await detectBuildProject(entry.root); entry.project = project;
+      const built = entry.artifacts.filter(file => /\.aab$/i.test(file));
+      const bundles = built.length ? built : await findBuildApks(project, 'release-aab');
+      const release = await this.inspectRelease(project), key = await this.signingProfile(project.root);
+      const sdkPath = vscode.workspace.getConfiguration('mobileflow').get<string>('sdkPath');
+      const result = await publishToPlay({ project, bundles, versionCode: release?.versionCode, uploadKeySha256: key?.sha256, secrets: this.secrets, output: this.output, fetch: this.fetchImpl,
+        verify: async file => {
+          try { return await verifyArtifact(file, await this.findTools(sdkPath), this.processes); }
+          catch (error) { this.output.appendLine(`Local signature check skipped: ${error instanceof Error ? error.message : String(error)}`); }
+        } });
+      if (result) entry.status = `Published ${result.versionCode} to Play ${result.track}`;
+    }, 'Publish failed');
+  }
+  async managePlayAccess(): Promise<void> {
+    if (this.stopped) return;
+    try { if (!this.secrets) throw new Error('Secure storage is unavailable.'); await managePlayAccess(this.secrets, this.output); }
+    catch (error) { this.report(error); }
   }
   /** Read-only signature check of built outputs. Missing tools skip the check instead of failing the build. */
   private async checkSignatures(entry: FolderEntry, expectedSha256?: string): Promise<void> {

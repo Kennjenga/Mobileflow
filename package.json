@@ -221,6 +221,18 @@
         "title": "Set Up Android Release Signing",
         "category": "MobileFlow",
         "icon": "$(key)"
+      },
+      {
+        "command": "mobileflow.publishToPlay",
+        "title": "Publish to Google Play",
+        "category": "MobileFlow",
+        "icon": "$(cloud-upload)"
+      },
+      {
+        "command": "mobileflow.managePlayAccess",
+        "title": "Manage Google Play Access",
+        "category": "MobileFlow",
+        "icon": "$(account)"
       }
     ],
     "viewsContainers": {

@@ -5,6 +5,7 @@ import { mkdirSync, writeFileSync, chmodSync } from 'node:fs';
 import { mkdtemp as createTempDirectory, realpath, mkdir, writeFile, chmod, rm, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { generateKeyPairSync } from 'node:crypto';
 import type { BuildPlan } from '../src/build/projectBuild';
 import { CommandCancelled } from '../src/utils/processRunner';
 // Match the canonical paths used by the build controller, including macOS
@@ -23,21 +24,24 @@ let selectedFolder = '', approval: string | undefined, afterApproval: (() => voi
 let autoExit: number | null = null;
 let approvals: (string | undefined)[] = [];
 let beforeTaskExit: ((task: Task) => void) | undefined;
-const errors: string[] = [], notices: string[] = [];
+const errors: string[] = [], notices: string[] = [], opened: string[] = [];
+let inputs: (string | undefined)[] = [];
 const invoked: {command: string; args: unknown[]}[] = [];
 class Emitter { event = () => ({dispose(){}}); fire() {} dispose() {} }
 const vscode = {
   TreeItemCollapsibleState: { Expanded: 2, None: 0 }, EventEmitter: Emitter, TreeItem: class { description?: string; iconPath: unknown; command: unknown; tooltip: unknown; constructor(public label: string) {} }, ThemeIcon: class { constructor(public id: string) {} },
-  env: {remoteName: undefined as string | undefined}, workspace: {isTrusted:true,workspaceFolders:[],getConfiguration:()=>({get:()=>configuredSdk})},
-  Uri: {file:(fsPath:string)=>({scheme:'file',fsPath})}, commands: {executeCommand:async(command: string, ...args: unknown[])=>{invoked.push({command,args});}},
+  env: {remoteName: undefined as string | undefined, openExternal: async (uri: unknown) => { opened.push(String(uri)); return true; }}, workspace: {isTrusted:true,workspaceFolders:[],getConfiguration:()=>({get:()=>configuredSdk})},
+  Uri: {file:(fsPath:string)=>({scheme:'file',fsPath}),parse:(value:string)=>value}, commands: {executeCommand:async(command: string, ...args: unknown[])=>{invoked.push({command,args});}},
   window: {
     showOpenDialog: async(options: any) => {lastOpenOptions=options;return selectedFolders ? selectedFolders.map(fsPath=>({scheme:'file',fsPath})) : selectedFolder ? [{scheme:'file',fsPath:selectedFolder}] : undefined;},
     showQuickPick: async(items: any[])=>projectPicker ? projectPicker(items) : items[0],
     showWarningMessage: async (_message: string, options: {detail:string})=>{lastWarningDetail=options.detail;assert.ok(options.detail.includes(selectedFolder)); afterApproval?.();return approvals.length ? approvals.shift() : approval;},
     showInformationMessage:async(message:string)=>{notices.push(message);return undefined;},
-    showErrorMessage:async(message:string)=>{errors.push(message);return undefined;}
+    showErrorMessage:async(message:string)=>{errors.push(message);return undefined;},
+    showInputBox:async(options:any)=>{const value=inputs.length?inputs.shift():options?.value;const invalid=value!==undefined&&options?.validateInput?.(value);if(invalid)throw new Error(`Invalid input: ${invalid}`);return value;},
+    withProgress:async(_options:unknown,task:(progress:any,token:any)=>Promise<unknown>)=>task({report(){}},{onCancellationRequested(){}})
   },
-  ProcessExecution: Execution, ShellExecution: Execution, Task, ShellQuoting: { Strong: 1 }, TaskScope: { Global: 1 }, TaskGroup: { Build: 1 }, TaskRevealKind: { Always: 1 }, TaskPanelKind: { Dedicated: 1 },
+  ProgressLocation: { Notification: 15 }, ProcessExecution: Execution, ShellExecution: Execution, Task, ShellQuoting: { Strong: 1 }, TaskScope: { Global: 1 }, TaskGroup: { Build: 1 }, TaskRevealKind: { Always: 1 }, TaskPanelKind: { Dedicated: 1 },
   tasks: {
     onDidEndTaskProcess: (listener: (event: any) => void) => { processListeners.add(listener); return { dispose: () => processListeners.delete(listener) }; },
     onDidEndTask: (listener: (event: any) => void) => { endListeners.add(listener); return { dispose: () => endListeners.delete(listener) }; },
@@ -223,7 +227,7 @@ test('release builds check output signatures, and missing tools skip the check w
   const calls:string[][]=[];const processes={run:async(_file:string,args:readonly string[])=>{calls.push([...args]);return {stdout:Buffer.from(debugSigned),stderr:Buffer.alloc(0)};}};
   let toolsAvailable=true;
   const findTools=async()=>{if(!toolsAvailable)throw new Error('Signature checks need a Java runtime with keytool.');return {java:'/jdk/bin/java',keytool:'/jdk/bin/keytool',apksignerJar:'/sdk/lib/apksigner.jar'};};
-  const lines:string[]=[];const controller=new ProjectBuildController({appendLine:(line:string)=>lines.push(line),show(){}} as any,undefined,processes,findTools);
+  const lines:string[]=[];const controller=new ProjectBuildController({appendLine:(line:string)=>lines.push(line),show(){}} as any,undefined,{processes,findTools});
   selectedFolder=root;selectedFolders=undefined;projectPicker=undefined;approvals=[];afterApproval=undefined;vscode.workspace.isTrusted=true;vscode.env.remoteName=undefined;
   try {
     await controller.select();approval='Build APK';autoExit=0;const noticeCount=notices.length;
@@ -246,7 +250,7 @@ test('release history blocks versionCode reuse and Bump version updates only the
   await writeFile(join(root,'app/build.gradle'),script);await writeFile(join(root,'app/build/outputs/apk/release/app-release.apk'),'fixture');
   let saved:unknown;const history={get:()=>saved,set:async(value:unknown)=>{saved=value;}};
   const findTools=async()=>{throw new Error('no tools in this test');};
-  const controller=new ProjectBuildController({appendLine(){},show(){}} as any,undefined,{run:async()=>({stdout:Buffer.alloc(0),stderr:Buffer.alloc(0)})},findTools,history);
+  const controller=new ProjectBuildController({appendLine(){},show(){}} as any,undefined,{processes:{run:async()=>({stdout:Buffer.alloc(0),stderr:Buffer.alloc(0)})},findTools,history});
   selectedFolder=root;selectedFolders=undefined;approvals=[];afterApproval=undefined;vscode.workspace.isTrusted=true;vscode.env.remoteName=undefined;
   try {
     await controller.select();approval='Build APK';autoExit=0;
@@ -279,7 +283,7 @@ test('a saved upload key is injected only through the task environment and check
   let signedWith=expected;
   const processes={run:async()=>({stdout:Buffer.from(`Verifies\nV3.0 Signer: certificate DN: CN=Kenn Builds\nV3.0 Signer: certificate SHA-256 digest: ${signedWith.replace(/:/g,'').toLowerCase()}\n`),stderr:Buffer.alloc(0)})};
   const findTools=async()=>({java:'/jdk/bin/java',keytool:'/jdk/bin/keytool',apksignerJar:'/sdk/lib/apksigner.jar'});
-  const lines:string[]=[];const controller=new ProjectBuildController({appendLine:(line:string)=>lines.push(line),show(){}} as any,undefined,processes,findTools,undefined,secrets);
+  const lines:string[]=[];const controller=new ProjectBuildController({appendLine:(line:string)=>lines.push(line),show(){}} as any,undefined,{processes,findTools,secrets});
   selectedFolder=root;selectedFolders=undefined;approvals=[];afterApproval=undefined;vscode.workspace.isTrusted=true;vscode.env.remoteName=undefined;
   try {
     await controller.select();
@@ -301,4 +305,43 @@ test('a saved upload key is injected only through the task environment and check
     await rm(keystore);const before=executions.length;
     await controller.build(undefined,'release-apk');assert.equal(executions.length,before);assert.match(errors.at(-1)!,/upload keystore for this project was not found/);
   } finally { autoExit=null;approval=undefined;controller.dispose(); await rm(root,{recursive:true,force:true}); await rm(keystore,{force:true}); }
+});
+test('Publish to Google Play makes no request before the final confirmation and never logs credentials', async () => {
+  const root = await mkdtemp(join(tmpdir(),'MobileFlow play flow-'));
+  await mkdir(join(root,'app/build/outputs/bundle/release'),{recursive:true});
+  await writeFile(join(root,'settings.gradle'),'');await writeFile(join(root,'gradlew'),'#!/bin/sh\nexit 0');await chmod(join(root,'gradlew'),0o755);await writeFile(join(root,'gradlew.bat'),'@exit /b 0');
+  await writeFile(join(root,'app/build.gradle'),'plugins { id "com.android.application" }\nandroid { defaultConfig { applicationId "xyz.kennbuilds.app"; versionCode 46; versionName "1.2.0" } }');
+  const aab=join(root,'app/build/outputs/bundle/release/app-release.aab');await writeFile(aab,'AAB-BYTES');
+  const { privateKey } = generateKeyPairSync('rsa',{modulusLength:2048,privateKeyEncoding:{type:'pkcs8',format:'pem'},publicKeyEncoding:{type:'spki',format:'pem'}});
+  const values=new Map<string,string>([['mobileflow.play.serviceAccount.v1',JSON.stringify({type:'service_account',client_email:'publisher@demo.iam.gserviceaccount.com',private_key:privateKey,token_uri:'https://oauth2.googleapis.com/token'})]]);
+  const secrets={get:async(key:string)=>values.get(key),store:async(key:string,value:string)=>{values.set(key,value);},delete:async(key:string)=>{values.delete(key);}};
+  const keytoolOutput='Signer #1:\n\nCertificate #1:\nOwner: CN=Kenn Builds\nCertificate fingerprints:\n\t SHA256: ED:E5:B4:99\n';
+  const processes={run:async()=>({stdout:Buffer.from(keytoolOutput),stderr:Buffer.alloc(0)})};
+  const findTools=async()=>({java:'/jdk/bin/java',keytool:'/jdk/bin/keytool',apksignerJar:'/sdk/lib/apksigner.jar'});
+  const requests:string[]=[];const api='https://androidpublisher.googleapis.com';
+  const google=(async(url:string,init:any={})=>{
+    requests.push(`${init.method ?? 'GET'} ${url}`);const json=(value:unknown)=>new Response(JSON.stringify(value),{status:200});
+    if(url==='https://oauth2.googleapis.com/token')return json({access_token:'ya29.secret-token'});
+    if(url.endsWith('/edits'))return json({id:'e1'});
+    if(url.endsWith('/edits/e1/tracks'))return json({tracks:[{track:'internal',releases:[{versionCodes:['45']}]}]});
+    if(url.includes('/bundles?uploadType=media'))return json({versionCode:46});
+    return json({});
+  }) as unknown as typeof fetch;
+  const lines:string[]=[];const controller=new ProjectBuildController({appendLine:(line:string)=>lines.push(line),show(){}} as any,undefined,{processes,findTools,secrets,fetch:google});
+  selectedFolder=root;selectedFolders=undefined;approvals=[];afterApproval=undefined;vscode.workspace.isTrusted=true;vscode.env.remoteName=undefined;
+  projectPicker=items=>items.find(item=>item.value==='internal') ?? items[0];
+  try {
+    await controller.select();
+    assert.ok(allRows(controller).some(row=>row.label==='Publish to Google Play…'&&row.command?.command==='mobileflow.publishToPlay'));
+    inputs=['xyz.kennbuilds.app','Bug fixes'];approval=undefined;await controller.publishToPlay();
+    assert.deepEqual(requests,[]);assert.match(lastWarningDetail,/App: xyz\.kennbuilds\.app\nTrack: internal\nRelease: available to testers\nversionCode: 46/);
+    assert.match(lastWarningDetail,/Signature: SHA-256 ED:E5:B4:99/);assert.match(lastWarningDetail,/Service account: publisher@demo\.iam\.gserviceaccount\.com/);
+
+    inputs=['xyz.kennbuilds.app','Bug fixes'];approval='Publish to Google Play';await controller.publishToPlay();
+    assert.deepEqual((requests as string[]).map(request=>request.replace(api,'')),['POST https://oauth2.googleapis.com/token','POST /androidpublisher/v3/applications/xyz.kennbuilds.app/edits',
+      'GET /androidpublisher/v3/applications/xyz.kennbuilds.app/edits/e1/tracks','POST /upload/androidpublisher/v3/applications/xyz.kennbuilds.app/edits/e1/bundles?uploadType=media',
+      'PUT /androidpublisher/v3/applications/xyz.kennbuilds.app/edits/e1/tracks/internal','POST /androidpublisher/v3/applications/xyz.kennbuilds.app/edits/e1:commit']);
+    assert.ok(allRows(controller).some(row=>row.label==='Published 46 to Play internal'));
+    const log=lines.join('\n');assert.ok(!log.includes('PRIVATE KEY')&&!log.includes('ya29.secret-token'));assert.match(log,/Published versionCode 46 to internal/);
+  } finally { projectPicker=undefined;inputs=[];approval=undefined;controller.dispose(); await rm(root,{recursive:true,force:true}); }
 });
