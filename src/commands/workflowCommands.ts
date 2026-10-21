@@ -10,9 +10,11 @@ import { WorkflowStore } from '../workflows/WorkflowStore';
 import { validateWorkflow } from '../workflows/validation';
 import { WorkflowResult } from '../workflows/types';
 import { WorkflowRunService } from '../workflows/WorkflowRunService';
+import { describeReleaseStep, isReleasePipelineInput, ReleasePipelineStore, validateReleasePipeline } from '../workflows/releasePipeline';
 
 export function registerWorkflowCommands(context: vscode.ExtensionContext, manager: DeviceManager, engine: WorkflowEngine,
-  store: WorkflowStore, tree: WorkflowTreeProvider, output: vscode.OutputChannel, runService = new WorkflowRunService(manager, engine, output)): () => void {
+  store: WorkflowStore, tree: WorkflowTreeProvider, output: vscode.OutputChannel, runService = new WorkflowRunService(manager, engine, output),
+  pipelines?: ReleasePipelineStore): () => void {
   let disposed = false;
   let preparing = false;
   const register = (id: string, action: (...args: any[]) => Promise<unknown> | void) => {
@@ -31,10 +33,12 @@ export function registerWorkflowCommands(context: vscode.ExtensionContext, manag
     try {
       let item = selected;
       if (!item) {
-        const choices = tree.getChildren().filter((value): value is WorkflowItem => 'steps' in value);
+        // Release pipelines run on a project, not a device; they have their own command.
+        const choices = tree.getChildren().filter((value): value is WorkflowItem => 'steps' in value && !(value as WorkflowItem).pipeline);
         item = (await vscode.window.showQuickPick(choices.map(workflow => ({ label: workflow.name, description: workflow.steps.join(' → '), workflow })), { placeHolder: 'Choose a workflow and preview its steps' }))?.workflow;
       }
       if (!item || !('steps' in item) || disposed) return;
+      if (item.pipeline) throw new Error('This is a release pipeline. Use Run Release Pipeline; it runs on a project folder, not a device.');
       let definition = item.definition;
       if (!definition) {
         let packageId = ''; let apkPath = ''; let activity: string | undefined;
@@ -85,7 +89,18 @@ export function registerWorkflowCommands(context: vscode.ExtensionContext, manag
       if (length > 64 * 1024) throw new Error('Workflow JSON must be at most 64 KiB.');
       buffer = data.subarray(0, length);
     } finally { await file.close(); }
-    const definition = validateWorkflow(JSON.parse(buffer.toString('utf8')));
+    const parsed: unknown = JSON.parse(buffer.toString('utf8'));
+    if (isReleasePipelineInput(parsed)) {
+      if (!pipelines) throw new Error('Release pipeline storage is unavailable.');
+      const pipeline = validateReleasePipeline(parsed);
+      const confirm = await vscode.window.showInformationMessage(`Save release pipeline ${pipeline.name} (${pipeline.steps.length} steps)?`, { modal: true,
+        detail: `${pipeline.steps.map((step, index) => `${index + 1}. ${describeReleaseStep(step)}`).join('\n')}\n\nThe pipeline is stored in this VS Code profile. Saving does not run it. An existing id is never overwritten.` }, 'Save Pipeline');
+      if (confirm !== 'Save Pipeline' || disposed) return;
+      await pipelines.save(pipeline);
+      if (!disposed) { tree.refresh(); void vscode.window.showInformationMessage(`Saved ${pipeline.name}.`); }
+      return;
+    }
+    const definition = validateWorkflow(parsed);
     const choice = await vscode.window.showInformationMessage(`Save ${definition.name} (${definition.steps.length} steps)?`, { modal: true, detail: 'The workflow is stored in this VS Code profile. Saving does not execute it. An existing workflow is never overwritten.' }, 'Save Workflow');
     if (choice !== 'Save Workflow' || disposed) return;
     await store.save(definition);

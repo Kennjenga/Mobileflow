@@ -381,3 +381,38 @@ test('Manage Google Play rollout only reads until the change is confirmed, then 
     assert.match(lines.join('\n'),/xyz\.kennbuilds\.app production versionCode 46: halted at 10%/);assert.ok(!lines.join('\n').includes('ya29.rollout-token'));
   } finally { projectPicker=undefined;inputs=[];approval=undefined;controller.dispose(); await rm(root,{recursive:true,force:true}); }
 });
+test('a release pipeline confirms once, then bumps, builds and verifies; a debug-signed output fails it', async () => {
+  const { builtinReleasePipelines } = require('../src/workflows/releasePipeline') as typeof import('../src/workflows/releasePipeline');
+  const root = await mkdtemp(join(tmpdir(),'MobileFlow release pipeline-'));
+  await mkdir(join(root,'app/build/outputs/bundle/release'),{recursive:true});
+  await writeFile(join(root,'settings.gradle'),'');await writeFile(join(root,'gradlew'),'#!/bin/sh\nexit 0');await chmod(join(root,'gradlew'),0o755);await writeFile(join(root,'gradlew.bat'),'@exit /b 0');
+  const script='plugins { id "com.android.application" }\nandroid {\n  defaultConfig {\n    versionCode 9\n    versionName "1.4"\n  }\n}\n';
+  await writeFile(join(root,'app/build.gradle'),script);await writeFile(join(root,'app/build/outputs/bundle/release/app-release.aab'),'AAB');
+  let owner='CN=Kenn Builds';
+  const processes={run:async()=>({stdout:Buffer.from(`Signer #1:\nOwner: ${owner}\n\t SHA256: ED:E5:B4:99\n`),stderr:Buffer.alloc(0)})};
+  const findTools=async()=>({java:'/jdk/bin/java',keytool:'/jdk/bin/keytool',apksignerJar:'/sdk/lib/apksigner.jar'});
+  let saved:unknown;const history={get:()=>saved,set:async(value:unknown)=>{saved=value;}};
+  const lines:string[]=[];const controller=new ProjectBuildController({appendLine:(line:string)=>lines.push(line),show(){}} as any,undefined,{processes,findTools,history});
+  selectedFolder=root;selectedFolders=undefined;approvals=[];afterApproval=undefined;vscode.workspace.isTrusted=true;vscode.env.remoteName=undefined;
+  const pipeline=builtinReleasePipelines.find(item=>item.id==='release-aab-play')!;
+  try {
+    await controller.select();const before=executions.length;
+    approval=undefined;assert.equal(await controller.runReleasePipeline(pipeline),undefined);
+    assert.equal(await readFile(join(root,'app/build.gradle'),'utf8'),script);assert.equal(executions.length,before);
+    assert.match(lastWarningDetail,/1\. Bump versionCode: 1\.4 \(9\) → 1\.4 \(10\), editing build\.gradle\n2\. Build release AAB: .*bundleRelease.*\n3\. Verify signatures: every output must be signed with a release key/);
+
+    approval='Run pipeline';autoExit=0;
+    const outcome=(await controller.runReleasePipeline(pipeline))!;
+    assert.equal(outcome.state,'succeeded');assert.deepEqual(outcome.steps.map(step=>step.state),['succeeded','succeeded','succeeded']);
+    assert.match(outcome.steps[2].message!,/1 output\(s\) signed with a release key \(SHA-256 ED:E5:B4:99/);
+    assert.equal(executions.length,before+1);assert.deepEqual(executions.at(-1).task.execution.args.map((arg:any)=>arg.value ?? arg),['bundleRelease','--console=plain','--no-daemon']);
+    assert.equal(await readFile(join(root,'app/build.gradle'),'utf8'),script.replace('versionCode 9','versionCode 10'));
+    assert.equal(Object.values(saved as Record<string,any>)[0].versionCode,10);
+    assert.ok(allRows(controller).some(row=>row.label==='Release AAB for Google Play: succeeded'));
+
+    owner='C=US, O=Android, CN=Android Debug';
+    const failed=(await controller.runReleasePipeline(pipeline))!;
+    assert.equal(failed.state,'failed');assert.deepEqual(failed.steps.map(step=>step.state),['succeeded','succeeded','failed']);
+    assert.match(failed.steps[2].message!,/app-release\.aab: debug key/);assert.match(errors.at(-1)!,/Release AAB for Google Play: failed/);
+  } finally { autoExit=null;approval=undefined;controller.dispose(); await rm(root,{recursive:true,force:true}); }
+});

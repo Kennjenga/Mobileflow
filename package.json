@@ -239,6 +239,12 @@
         "title": "Manage Google Play Rollout",
         "category": "MobileFlow",
         "icon": "$(settings-gear)"
+      },
+      {
+        "command": "mobileflow.runReleasePipeline",
+        "title": "Run Release Pipeline",
+        "category": "MobileFlow",
+        "icon": "$(rocket)"
       }
     ],
     "viewsContainers": {
@@ -352,6 +358,11 @@
         {
           "command": "mobileflow.runWorkflow",
           "when": "view == mobileflow.workflows && (viewItem == mobileflow.workflow || viewItem == mobileflow.savedWorkflow)",
+          "group": "inline"
+        },
+        {
+          "command": "mobileflow.runReleasePipeline",
+          "when": "view == mobileflow.workflows && viewItem == mobileflow.releasePipeline",
           "group": "inline"
         },
         {
