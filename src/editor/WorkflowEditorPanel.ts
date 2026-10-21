@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { WorkflowStore } from '../workflows/WorkflowStore';
 import { WorkflowRunService } from '../workflows/WorkflowRunService';
 import { WorkflowTreeProvider } from '../views/WorkflowTreeProvider';
-import { WorkflowEditorController } from './WorkflowEditorController';
+import { PipelinePorts, WorkflowEditorController } from './WorkflowEditorController';
 import { readWorkflow, writeWorkflow } from './workflowTransfer';
 import { EditorEvent } from './protocol';
 
@@ -20,7 +20,7 @@ export class WorkflowEditorPanel {
   private readonly drafts: DraftStorage;
   private readonly legacyDrafts: DraftStorage;
   constructor(private readonly context: vscode.ExtensionContext, private readonly store: WorkflowStore,
-    private readonly runs: WorkflowRunService, private readonly tree: WorkflowTreeProvider) {
+    private readonly runs: WorkflowRunService, private readonly tree: WorkflowTreeProvider, private readonly pipelines?: PipelinePorts) {
     this.drafts = new DraftStorage(join(context.globalStorageUri.fsPath, 'workflow-editor-draft-v2.json'));
     this.legacyDrafts = new DraftStorage(join(context.globalStorageUri.fsPath, 'workflow-editor-draft-v1.json'));
   }
@@ -82,7 +82,7 @@ export class WorkflowEditorPanel {
       },
       confirmUpdate: async name => (await vscode.window.showWarningMessage(`Save changes to ${name}?`, { modal: true, detail: 'This updates only this saved workflow in the current VS Code profile. It does not run it.' }, 'Save Changes')) === 'Save Changes',
       confirmDiscard: async () => (await vscode.window.showWarningMessage('Replace the current unsaved draft?', { modal: true, detail: 'Saved workflows are preserved. Save or export your edits first if you want to keep them.' }, 'Replace Draft')) === 'Replace Draft'
-    });
+    }, this.pipelines);
     this.controller = controller;
     if (recovered !== undefined) { try { controller.restore(recovered); } catch (error) { void vscode.window.showWarningMessage(`MobileFlow: could not restore the editor draft. ${String(error)}`); } }
     const receive = panel.webview.onDidReceiveMessage(message => { void controller.handle(message); });

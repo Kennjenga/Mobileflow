@@ -1,15 +1,14 @@
+import { createHash } from 'node:crypto';
 import { BumpKind } from '../build/versionBump';
 import { checkCancelled } from '../utils/processRunner';
+
+import type { ReleasePipeline, ReleaseStep } from './releaseTypes';
+export type { ReleasePipeline, ReleaseStep } from './releaseTypes';
 
 /**
  * Release pipelines act on a project folder, not a device, so they use their own schema (version 3)
  * and storage. Device workflows (version 1 Android, version 2 iOS plans) are unaffected.
  */
-export type ReleaseStep =
-  | { type: 'bumpVersion'; bump: BumpKind }
-  | { type: 'build'; variant: 'release-apk' | 'release-aab' }
-  | { type: 'verifySignature' };
-export interface ReleasePipeline { version: 3; kind: 'release'; id: string; name: string; steps: ReleaseStep[] }
 
 const BUMPS: BumpKind[] = ['build', 'patch', 'minor', 'major'];
 export const RELEASE_STEP_LABELS: Record<ReleaseStep['type'], string> = { bumpVersion: 'Bump version', build: 'Build', verifySignature: 'Verify signature' };
@@ -90,6 +89,27 @@ export class ReleasePipelineStore {
     this.pending = operation.catch(() => {});
     return operation;
   }
+  /** Replaces a saved pipeline only if it still matches the version the editor opened. */
+  update(id: string, input: unknown, expectedFingerprint: string): Promise<void> {
+    const pipeline = validateReleasePipeline(input);
+    if (pipeline.id !== id || builtinReleasePipelines.some(item => item.id === id)) throw new Error('Saved pipeline ids are fixed. Duplicate the pipeline to use a new id.');
+    const operation = this.pending.then(async () => {
+      const items = this.list(), index = items.findIndex(item => item.id === id);
+      if (index < 0) throw new Error('The saved pipeline is unavailable. Reopen it or save a duplicate.');
+      if (pipelineFingerprint(items[index]) !== expectedFingerprint) throw new Error('This pipeline changed since it was opened. Reopen it or save a duplicate to keep your edits.');
+      items[index] = pipeline; await this.persistence.set(items);
+    });
+    this.pending = operation.catch(() => {});
+    return operation;
+  }
+  async duplicate(input: unknown, newId: string): Promise<ReleasePipeline> {
+    const original = validateReleasePipeline(input);
+    const copy = { ...original, id: newId, name: `${original.name.slice(0, 95)} copy` };
+    await this.save(copy); return copy;
+  }
+}
+export function pipelineFingerprint(input: unknown): string {
+  return createHash('sha256').update(JSON.stringify(validateReleasePipeline(input))).digest('hex');
 }
 
 export interface ReleaseStepResult { index: number; step: ReleaseStep; state: 'running' | 'succeeded' | 'failed' | 'cancelled'; message?: string }
