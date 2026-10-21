@@ -215,6 +215,12 @@
         "title": "Bump Android App Version",
         "category": "MobileFlow",
         "icon": "$(arrow-up)"
+      },
+      {
+        "command": "mobileflow.setUpSigning",
+        "title": "Set Up Android Release Signing",
+        "category": "MobileFlow",
+        "icon": "$(key)"
       }
     ],
     "viewsContainers": {

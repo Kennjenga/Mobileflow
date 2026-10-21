@@ -265,3 +265,40 @@ test('release history blocks versionCode reuse and Bump version updates only the
     assert.equal(Object.values(saved as Record<string,any>)[0].versionCode,10);
   } finally { projectPicker=undefined;autoExit=null;approval=undefined;controller.dispose(); await rm(root,{recursive:true,force:true}); }
 });
+test('a saved upload key is injected only through the task environment and checked after the build', async () => {
+  const root = await mkdtemp(join(tmpdir(),'MobileFlow upload key-'));
+  await mkdir(join(root,'app/build/outputs/apk/release'),{recursive:true});
+  await writeFile(join(root,'settings.gradle'),'');await writeFile(join(root,'gradlew'),'#!/bin/sh\nexit 0');await chmod(join(root,'gradlew'),0o755);await writeFile(join(root,'gradlew.bat'),'@exit /b 0');
+  await writeFile(join(root,'app/build.gradle'),'plugins { id "com.android.application" }\nandroid { defaultConfig { versionCode 1; versionName "1.0" }\n buildTypes { release { signingConfig signingConfigs.debug } } }');
+  await writeFile(join(root,'app/build/outputs/apk/release/app-release.apk'),'fixture');
+  const keystore=join(root,'..',`${root.split(/[\\/]/).pop()}-upload.jks`);await writeFile(keystore,'keystore fixture');
+  const secret='Upload-Secret-Passw0rd';const expected='ED:E5:B4:99:5D:D8:A0:58:BD:43:0C:15:2F:5F:CD:F2:3A:CB:B6:C5:DA:A6:16:A7:E9:76:11:62:80:70:7D:52';
+  const values=new Map<string,string>();const secrets={get:async(key:string)=>values.get(key),store:async(key:string,value:string)=>{values.set(key,value);},delete:async(key:string)=>{values.delete(key);}};
+  const projectKey=process.platform==='win32'?root.toLowerCase():root;
+  values.set(`mobileflow.signing.v1:${projectKey}`,JSON.stringify({storeFile:keystore,alias:'upload',storePassword:secret,keyPassword:secret,subject:'CN=Kenn Builds',sha256:expected}));
+  let signedWith=expected;
+  const processes={run:async()=>({stdout:Buffer.from(`Verifies\nV3.0 Signer: certificate DN: CN=Kenn Builds\nV3.0 Signer: certificate SHA-256 digest: ${signedWith.replace(/:/g,'').toLowerCase()}\n`),stderr:Buffer.alloc(0)})};
+  const findTools=async()=>({java:'/jdk/bin/java',keytool:'/jdk/bin/keytool',apksignerJar:'/sdk/lib/apksigner.jar'});
+  const lines:string[]=[];const controller=new ProjectBuildController({appendLine:(line:string)=>lines.push(line),show(){}} as any,undefined,processes,findTools,undefined,secrets);
+  selectedFolder=root;selectedFolders=undefined;approvals=[];afterApproval=undefined;vscode.workspace.isTrusted=true;vscode.env.remoteName=undefined;
+  try {
+    await controller.select();
+    assert.ok(allRows(controller).some(row=>row.label==='Upload key: upload · SHA-256 ED:E5:B4:99…'&&row.command?.command==='mobileflow.setUpSigning'));
+    approval='Build APK';autoExit=0;await controller.build(undefined,'release-apk');
+    const execution=executions.at(-1).task.execution;
+    assert.equal(execution.options.env['ORG_GRADLE_PROJECT_android.injected.signing.store.password'],secret);
+    assert.equal(execution.options.env['ORG_GRADLE_PROJECT_android.injected.signing.store.file'],keystore);
+    assert.ok(!JSON.stringify(execution.args).includes(secret)&&!JSON.stringify(execution.command).includes(secret));
+    assert.match(lastWarningDetail,/Upload key from MobileFlow: "upload"/);assert.match(lastWarningDetail,/overrides the project’s signingConfig for this build only/);
+    assert.ok(!lastWarningDetail.includes(secret));assert.ok(!lines.join('\n').includes(secret));
+    assert.equal(allRows(controller).find(row=>row.label==='app-release.apk')!.description,'release key');
+
+    signedWith='1C:00:87:E3:93:8D:01:FA:E2:EF:46:47:82:2F:EA:E4:14:DA:64:72:0A:26:42:B6:C2:42:4D:E6:5F:B7:A0:54';
+    await controller.build(undefined,'release-apk');
+    assert.equal(allRows(controller).find(row=>row.label==='app-release.apk')!.description,'signature does not verify');
+    assert.match(lines.join('\n'),/Not signed with the configured upload key/);
+
+    await rm(keystore);const before=executions.length;
+    await controller.build(undefined,'release-apk');assert.equal(executions.length,before);assert.match(errors.at(-1)!,/upload keystore for this project was not found/);
+  } finally { autoExit=null;approval=undefined;controller.dispose(); await rm(root,{recursive:true,force:true}); await rm(keystore,{force:true}); }
+});

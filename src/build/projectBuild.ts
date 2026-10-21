@@ -50,6 +50,33 @@ export async function detectBuildProject(folder: string): Promise<BuildProject> 
   }
   throw new Error('No buildable Android app found in this folder. Choose a Flutter, Expo or React Native app root, or a native Android Gradle root. To install an existing APK from any project or output folder, use MobileFlow: Install APK from Folder.');
 }
+async function sdkTaskEnv(sdkPath: string | undefined): Promise<Record<string, string> | undefined> {
+  if (!sdkPath) return;
+  if (!isAbsolute(sdkPath)) throw new Error('mobileflow.sdkPath must be an absolute Android SDK directory.');
+  let sdk: string;
+  try { sdk = await realpath(sdkPath); if (!(await stat(sdk)).isDirectory()) throw new Error('not a directory'); }
+  catch { throw new Error('mobileflow.sdkPath is unavailable or is not a directory. Set it to an installed Android SDK root before building.'); }
+  // Scope the override to this task; do not edit the app or the machine environment.
+  return { ANDROID_HOME: sdk, ANDROID_SDK_ROOT: sdk };
+}
+/**
+ * Flutter release build through the app's own Gradle wrapper (the tasks `flutter build` runs). Used when
+ * MobileFlow injects an upload key: `flutter build` does not pass the injected-signing variables to Gradle.
+ */
+export async function planFlutterGradleRelease(project: BuildProject, variant: BuildVariant, platform = process.platform, sdkPath?: string): Promise<BuildPlan> {
+  if (project.kind !== 'Flutter' || variant === 'debug-apk') throw new Error('Gradle-wrapper Flutter builds are only used for release outputs.');
+  if (!await exists(join(project.root, '.dart_tool', 'package_config.json'))) throw new Error('Flutter dependencies are not prepared. Run flutter pub get in this project, then build again.');
+  const directory = join(project.root, 'android');
+  if (!/^\s*flutter\.sdk\s*=/m.test(await contents(join(directory, 'local.properties')))) {
+    throw new Error('android/local.properties does not record the Flutter SDK yet. Run flutter pub get (or one flutter build) in this project, then build again.');
+  }
+  const windows = platform === 'win32', wrapper = join(directory, windows ? 'gradlew.bat' : 'gradlew');
+  try { await access(wrapper, windows ? constants.F_OK : constants.X_OK); }
+  catch { throw new Error(windows ? 'The Flutter project needs android/gradlew.bat for Windows builds.' : 'The Flutter project needs an executable android/gradlew wrapper.'); }
+  const taskEnv = await sdkTaskEnv(sdkPath);
+  return { ...project, directory, command: windows ? '.\\gradlew.bat' : wrapper, args: [variant === 'release-aab' ? 'bundleRelease' : 'assembleRelease', '--console=plain', '--no-daemon'],
+    shell: windows, label: `Flutter: Android release ${variant === 'release-aab' ? 'AAB' : 'APK'} (Gradle)`, ...(taskEnv ? { env: taskEnv } : {}) };
+}
 export async function planBuild(project: BuildProject, platform = process.platform, env = process.env, sdkPath?: string, variant: BuildVariant = 'debug-apk'): Promise<BuildPlan> {
   if (!['debug-apk', 'release-apk', 'release-aab'].includes(variant)) throw new Error('Choose Debug APK, Release APK or Release AAB.');
   const windows = platform === 'win32';
@@ -57,15 +84,7 @@ export async function planBuild(project: BuildProject, platform = process.platfo
   const format = variant === 'release-aab' ? 'AAB' : 'APK';
   const label = `${project.kind}: Android ${mode} ${format}`;
   if (project.needsAndroidSetup) throw new Error('Prepare the Expo Android project before building its APK.');
-  let taskEnv: Record<string, string> | undefined;
-  if (sdkPath) {
-    if (!isAbsolute(sdkPath)) throw new Error('mobileflow.sdkPath must be an absolute Android SDK directory.');
-    let sdk: string;
-    try { sdk = await realpath(sdkPath); if (!(await stat(sdk)).isDirectory()) throw new Error('not a directory'); }
-    catch { throw new Error('mobileflow.sdkPath is unavailable or is not a directory. Set it to an installed Android SDK root before building.'); }
-    // Scope the override to this task; do not edit the app or the machine environment.
-    taskEnv = { ANDROID_HOME: sdk, ANDROID_SDK_ROOT: sdk };
-  }
+  const taskEnv = await sdkTaskEnv(sdkPath);
   if (project.kind === 'Flutter') {
     if (!await exists(join(project.root, '.dart_tool', 'package_config.json'))) throw new Error('Flutter dependencies are not prepared. Run flutter pub get in this project, then build again.');
     const pathValue = env.PATH ?? env.Path ?? '';
@@ -115,9 +134,10 @@ export async function planExpoAndroidSetup(project: BuildProject, platform = pro
   throw new Error('Node.js was not found on PATH. Install a version supported by this Expo SDK, then restart VS Code.');
 }
 /** Scan conventional APK output folders only; do not walk node_modules or follow symlinks. */
-export async function findBuildApks(project: BuildProject, variant: BuildVariant = 'debug-apk'): Promise<string[]> {
+export async function findBuildApks(project: BuildProject, variant: BuildVariant = 'debug-apk', viaGradle = false): Promise<string[]> {
   const bundle = variant === 'release-aab';
-  const roots = bundle ? [join(project.kind === 'Flutter' ? join(project.root,'build') : project.directory, 'app', ...(project.kind === 'Flutter' ? [] : ['build']), 'outputs', 'bundle')] : project.kind === 'Flutter' ? [join(project.root, 'build', 'app', 'outputs', 'flutter-apk')]
+  // Flutter copies APKs to flutter-apk/; a direct Gradle build leaves them in Gradle's apk/ folder.
+  const roots = bundle ? [join(project.kind === 'Flutter' ? join(project.root,'build') : project.directory, 'app', ...(project.kind === 'Flutter' ? [] : ['build']), 'outputs', 'bundle')] : project.kind === 'Flutter' ? [join(project.root, 'build', 'app', 'outputs', viaGradle ? 'apk' : 'flutter-apk')]
     : [join(project.directory, 'app', 'build', 'outputs', 'apk')];
   const apks: string[] = [];
   async function walk(folder: string, depth: number, base = folder): Promise<void> {
