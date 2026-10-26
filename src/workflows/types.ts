@@ -1,4 +1,5 @@
 import { Device } from '../core/Device';
+import type { ReleaseStep } from './releaseTypes';
 
 export type AndroidWorkflowStep =
   | { type: 'install'; apkPath: string }
@@ -26,7 +27,7 @@ export type ExecutionState = 'running' | 'succeeded' | 'failed' | 'cancelled';
 export interface StepOutput { message: string; artifact?: string; data?: Record<string, string> }
 export interface StepResult {
   index: number;
-  type: WorkflowStep['type'];
+  type: WorkflowStep['type'] | ReleaseStep['type'];
   state: ExecutionState;
   output?: StepOutput;
   error?: string;

@@ -22,6 +22,7 @@ interface PreparedBuild {
 }
 export interface ReleasePipelineOutcome {
   state: 'succeeded' | 'failed' | 'cancelled';
+  project: string;
   steps: { type: ReleaseStep['type']; state: string; message?: string }[];
   outputs: string[];
 }
@@ -323,7 +324,8 @@ export class ProjectBuildController implements vscode.TreeDataProvider<BuildRow>
    * Runs a release pipeline on one project after a single confirmation that lists every step.
    * All planning (bump, build prerequisites, signing) happens before anything changes.
    */
-  async runReleasePipeline(input: unknown, target?: FolderTarget): Promise<ReleasePipelineOutcome | undefined> {
+  async runReleasePipeline(input: unknown, target?: FolderTarget,
+    onStep?: (step: { index: number; type: ReleaseStep['type']; state: string; message?: string }) => void): Promise<ReleasePipelineOutcome | undefined> {
     const pipeline = validateReleasePipeline(input);
     let outcome: ReleasePipelineOutcome | undefined;
     await this.operate(target, async entry => {
@@ -370,11 +372,12 @@ export class ProjectBuildController implements vscode.TreeDataProvider<BuildRow>
         }, abort.signal, step => {
           if (step.state === 'running') progress.report({ message: `${step.index + 1}/${pipeline.steps.length} ${describeReleaseStep(step.step)}` });
           else this.output.appendLine(`Step ${step.index + 1} ${describeReleaseStep(step.step)}: ${step.state}${step.message ? ` — ${step.message}` : ''}`);
+          onStep?.({ index: step.index, type: step.step.type, state: step.state, ...(step.message ? { message: step.message } : {}) });
         });
       });
       entry.artifacts = outputs; entry.signatures = signatures;
       entry.status = result.state === 'succeeded' ? `${pipeline.name}: succeeded` : `${pipeline.name}: ${result.state} at step ${result.steps.length}`;
-      outcome = { state: result.state, steps: result.steps.map(step => ({ type: step.step.type, state: step.state, message: step.message })), outputs };
+      outcome = { state: result.state, project: project.root, steps: result.steps.map(step => ({ type: step.step.type, state: step.state, message: step.message })), outputs };
       const message = `${pipeline.name}: ${result.state}. ${result.steps.filter(step => step.state === 'succeeded').length}/${pipeline.steps.length} steps completed.${result.error ? ` ${result.error}` : ''}`;
       if (result.state === 'failed') void vscode.window.showErrorMessage(message); else void vscode.window.showInformationMessage(message);
     }, 'Release pipeline failed');

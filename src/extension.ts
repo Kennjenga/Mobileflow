@@ -95,7 +95,8 @@ export function activate(context: vscode.ExtensionContext): void {
   const workflowTree = new WorkflowTreeProvider(workflowStore, pipelineStore);
   const workflowView = vscode.window.createTreeView('mobileflow.workflows', { treeDataProvider: workflowTree });
   const workflowRuns = new WorkflowRunService(manager, workflows, output);
-  const editor = new WorkflowEditorPanel(context, workflowStore, workflowRuns, workflowTree);
+  const editor = new WorkflowEditorPanel(context, workflowStore, workflowRuns, workflowTree,
+    { store: pipelineStore, run: (pipeline, onStep) => projectBuild.runReleasePipeline(pipeline, undefined, onStep) });
   context.subscriptions.push(editor,
     vscode.commands.registerCommand('mobileflow.newWorkflow', () => editor.open(undefined, true)),
     vscode.commands.registerCommand('mobileflow.editWorkflow', (item?: { id: string }) => editor.open(item?.id)),

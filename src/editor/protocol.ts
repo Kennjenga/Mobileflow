@@ -5,7 +5,7 @@ export interface ValidationIssue { field: string; message: string }
 export type EditorRequest = { version: 1; requestId: string } & (
   | { type: 'ready' | 'save' | 'duplicate' | 'run' | 'cancel' | 'import' | 'export' }
   | { type: 'edit'; draft: WorkflowDraft }
-  | { type: 'new'; templateId?: string; platform?: 'android' | 'ios' }
+  | { type: 'new'; templateId?: string; platform?: 'android' | 'ios' | 'release' }
   | { type: 'open'; id: string }
   | { type: 'pickApk'; index: number }
 );
@@ -32,9 +32,9 @@ export function parseEditorRequest(input: unknown): EditorRequest {
     case 'edit': only(value, ['version', 'requestId', 'type', 'draft']); return { ...base, type: 'edit', draft: parseDraft(value.draft) };
     case 'new':
       only(value, ['version', 'requestId', 'type', 'templateId', 'platform']);
-      if (value.platform !== undefined && value.platform !== 'android' && value.platform !== 'ios') throw new Error('Choose Android or iOS.');
+      if (value.platform !== undefined && value.platform !== 'android' && value.platform !== 'ios' && value.platform !== 'release') throw new Error('Choose Android, iOS or a release pipeline.');
       if (value.templateId !== undefined && (typeof value.templateId !== 'string' || value.templateId.length > 64)) throw new Error('Invalid template identity.');
-      return { ...base, type: 'new', templateId: value.templateId as string | undefined, platform: value.platform as 'android' | 'ios' | undefined };
+      return { ...base, type: 'new', templateId: value.templateId as string | undefined, platform: value.platform as 'android' | 'ios' | 'release' | undefined };
     case 'open':
       only(value, ['version', 'requestId', 'type', 'id']); if (typeof value.id !== 'string' || !/^[a-z][a-z0-9-]{0,63}$/.test(value.id)) throw new Error('Invalid saved workflow identity.'); return { ...base, type: 'open', id: value.id };
     case 'pickApk':

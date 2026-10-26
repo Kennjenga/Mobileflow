@@ -1,13 +1,18 @@
 import { open, writeFile } from 'node:fs/promises';
 import { validateWorkflow } from '../workflows/validation';
 import { WorkflowDefinition } from '../workflows/types';
+import { isReleasePipelineInput, ReleasePipeline, validateReleasePipeline } from '../workflows/releasePipeline';
 
-export function encodeWorkflow(input: unknown): string { return JSON.stringify(validateWorkflow(input), null, 2) + '\n'; }
-export function decodeWorkflow(text: string): WorkflowDefinition {
+/** Device workflows (versions 1 and 2) or a release pipeline (version 3). */
+export type TransferableWorkflow = WorkflowDefinition | ReleasePipeline;
+const validateAny = (input: unknown): TransferableWorkflow => isReleasePipelineInput(input) ? validateReleasePipeline(input) : validateWorkflow(input);
+
+export function encodeWorkflow(input: unknown): string { return JSON.stringify(validateAny(input), null, 2) + '\n'; }
+export function decodeWorkflow(text: string): TransferableWorkflow {
   if (Buffer.byteLength(text, 'utf8') > 64 * 1024) throw new Error('Workflow JSON must be at most 64 KiB.');
-  try { return validateWorkflow(JSON.parse(text)); } catch (error) { throw new Error(`Cannot import workflow: ${error instanceof Error ? error.message : String(error)}`); }
+  try { return validateAny(JSON.parse(text)); } catch (error) { throw new Error(`Cannot import workflow: ${error instanceof Error ? error.message : String(error)}`); }
 }
-export async function readWorkflow(filePath: string): Promise<WorkflowDefinition> {
+export async function readWorkflow(filePath: string): Promise<TransferableWorkflow> {
   const file = await open(filePath, 'r');
   try {
     const stat = await file.stat(); if (!stat.isFile() || stat.size > 64 * 1024) throw new Error('Choose a local JSON file of at most 64 KiB.');
