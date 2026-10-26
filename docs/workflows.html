@@ -36,6 +36,7 @@
     { "type": "verifySignature" }
   ]
 }</pre>
+<p>To run a pipeline in GitHub Actions, right-click it in the Workflows view and choose <strong>Export Release Pipeline to GitHub Actions</strong>. MobileFlow writes <code>.github/workflows/mobileflow-&lt;id&gt;.yml</code> in your repository and lists the four <code>MOBILEFLOW_UPLOAD_*</code> secrets to add, with ready-made <code>gh secret set</code> commands. CI builds the committed version; bump the version in MobileFlow before you push.</p>
 <h2>Where the pictures and notes go</h2><p>Each run gets a new folder under MobileFlow's local VS Code global storage, inside <code>workflow-runs</code>. Output prints each file's full path. Completed and partial files remain for inspection; MobileFlow does not delete them automatically. Metadata includes model, Android version and SDK level. Log capture reads existing logs once, up to the chosen entry count, with a 4 MiB output limit. Multi-line log entries can produce more physical text lines. It does not clear logs or stop your interactive Logcat stream.</p>
 <aside>Screenshots and logs can contain private information. Check them before sharing. Storage can grow over time. Manage old run folders yourself when you no longer need them.</aside>
 <h2>When something goes wrong</h2><p>Use the notification's <strong>Cancel</strong> button, or <strong>MobileFlow: Cancel All Workflows</strong>. MobileFlow waits for its own operation to stop and then releases the device. Other devices can have their own runs, but two operations cannot work on the same device together.</p>
