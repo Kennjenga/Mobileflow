@@ -6,6 +6,8 @@ import { tmpdir } from 'node:os';
 import { ACTIONS_SECRETS, detectPackageManager, findRepositoryRoot, renderActionsWorkflow, verifyScript } from '../src/workflows/actionsExport';
 import { builtinReleasePipelines, ReleasePipeline } from '../src/workflows/releasePipeline';
 import type { BuildProject } from '../src/build/projectBuild';
+import { spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
 
 const repo = join(tmpdir(), 'repo');
 const aab = builtinReleasePipelines.find(item => item.id === 'release-aab-play')!;
@@ -74,4 +76,35 @@ test('the verify script quotes directories and keeps globs, and fails closed', (
   assert.match(script, /files=\('apps\/my demo\/build\/'\*\.aab\)/);
   assert.match(script, /set -euo pipefail/); assert.match(script, /No release outputs were found to verify/);
   assert.match(script, /java -jar "\$BUILD_TOOLS\/lib\/apksigner\.jar" verify --print-certs/); assert.match(script, /CN=Android Debug/);
+});
+
+test('generated AAB verification accepts a signed bundle and rejects tampered or partially signed bundles', async t => {
+  const bash = process.platform === 'win32' ? 'C:\\Program Files\\Git\\bin\\bash.exe' : 'bash';
+  if ((process.platform === 'win32' && !existsSync(bash)) || ['jar', 'jarsigner', 'keytool'].some(tool => spawnSync(tool, ['-help'], { windowsHide: true }).error)) {
+    t.skip('Requires Git Bash and a JDK'); return;
+  }
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'MobileFlow AAB verification-')));
+  const run = (tool: string, args: string[]) => {
+    const result = spawnSync(tool, args, { cwd: root, encoding: 'utf8', windowsHide: true });
+    assert.equal(result.status, 0, `${tool}: ${result.stdout}\n${result.stderr}`);
+  };
+  try {
+    await mkdir(join(root, 'sdk', 'build-tools', 'test'), { recursive: true });
+    await mkdir(join(root, 'payload'));
+    await writeFile(join(root, 'payload', 'content.txt'), 'original bundle content');
+    run('keytool', ['-genkeypair', '-keystore', 'upload.p12', '-storepass', 'changeit', '-alias', 'upload', '-keyalg', 'RSA', '-keysize', '2048', '-validity', '3650', '-dname', 'CN=MobileFlow Test', '-noprompt']);
+    run('jar', ['--create', '--file', 'bundle.aab', '-C', 'payload', 'content.txt']);
+    run('jarsigner', ['-keystore', 'upload.p12', '-storepass', 'changeit', 'bundle.aab', 'upload']);
+    await writeFile(join(root, 'verify.sh'), verifyScript(['*.aab']).join('\n') + '\n');
+    const verify = () => spawnSync(bash, ['verify.sh'], { cwd: root, encoding: 'utf8', windowsHide: true, env: { ...process.env, ANDROID_HOME: 'sdk' } });
+    const signed = verify(); assert.equal(signed.status, 0, signed.stdout + signed.stderr);
+
+    await writeFile(join(root, 'payload', 'extra.txt'), 'unsigned entry');
+    run('jar', ['--update', '--file', 'bundle.aab', '-C', 'payload', 'extra.txt']);
+    const partial = verify(); assert.notEqual(partial.status, 0); assert.match(partial.stdout, /signature does not verify/);
+
+    await writeFile(join(root, 'payload', 'content.txt'), 'tampered bundle content');
+    run('jar', ['--update', '--file', 'bundle.aab', '-C', 'payload', 'content.txt']);
+    const tampered = verify(); assert.notEqual(tampered.status, 0); assert.match(tampered.stdout, /signature does not verify/);
+  } finally { await rm(root, { recursive: true, force: true }); }
 });

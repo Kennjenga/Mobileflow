@@ -176,7 +176,7 @@ Each project offers **Install APK fileâ€¦**, folder APK discovery, **Build APK Â
 - sets up Temurin JDK 17, plus Flutter (`flutter pub get`, then `flutter build apk --config-only` to write `android/local.properties`) or Node 20 with the project's npm/yarn/pnpm lockfile install;
 - decodes the upload keystore from `MOBILEFLOW_UPLOAD_KEYSTORE_BASE64`;
 - builds each output with the Gradle wrapper and Android Gradle Plugin's `-Pandroid.injected.signing.*` properties from the `MOBILEFLOW_UPLOAD_KEYSTORE_PASSWORD`, `MOBILEFLOW_UPLOAD_KEY_ALIAS` and `MOBILEFLOW_UPLOAD_KEY_PASSWORD` secrets (GitHub masks them in logs);
-- verifies signatures with `apksigner.jar` (APK) and `keytool` (AAB), failing on unsigned, debug-signed or, when a MobileFlow upload key is set up, wrong-fingerprint outputs;
+- verifies signatures with `apksigner.jar` (APK) and `jarsigner -verify -strict` plus `keytool` (AAB), failing on unsigned, debug-signed, tampered or partially signed outputs and, when a MobileFlow upload key is set up, a wrong fingerprint;
 - uploads the outputs as artifacts.
 
 Version bumps are not exported: CI builds the committed version. Projects outside a Git repository, unprepared Expo projects and paths with shell-sensitive characters are refused. The build output lists the secrets to add; MobileFlow never handles their values. `npm run compile` now clears `out/` first, so compiled files from deleted sources can never be packaged.

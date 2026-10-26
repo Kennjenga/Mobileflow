@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Exported GitHub Actions workflows now verify AAB signature integrity and reject tampered or partially signed bundles before artifact upload, while accepting normal self-signed Android upload certificates.
+
 - GitHub Actions export (#17): **Export Release Pipeline to GitHub Actions** writes a CI workflow that builds with the Gradle wrapper, signs with the upload key from repository secrets, verifies signatures (fingerprint-checked when a MobileFlow upload key is set up) and uploads the outputs. It never overwrites a file, commits or pushes. `npm run compile` now clears `out/`, so stale compiled files cannot be packaged.
 - Release pipelines (#17): project-level pipelines (schema version 3) that bump the version, build a release APK/AAB and verify signatures after one confirmation listing every step, stopping at the first failure. Built-ins: Release AAB for Google Play, Release APK, Patch release (APK + AAB). Custom pipelines import as JSON and are stored apart from device workflows, which are unchanged.
 - Release pipelines in the workflow builder (#17): choose **Release pipeline · project** as the platform to build pipelines visually, with templates, dropdowns for bump type and output, validation that names the out-of-order step, save/update/duplicate/import/export, and runs whose step results appear in the builder.
