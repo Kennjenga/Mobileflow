@@ -50,6 +50,8 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand('mobileflow.buildReleaseApk', (folder) => projectBuild.build(folder, 'release-apk')),
     vscode.commands.registerCommand('mobileflow.buildReleaseAab', (folder) => projectBuild.build(folder, 'release-aab')),
     vscode.commands.registerCommand('mobileflow.buildProject', (folder) => projectBuild.build(folder)),
+    vscode.commands.registerCommand('mobileflow.buildEasProfile', (folder) => projectBuild.buildEasProfile(folder)),
+    vscode.commands.registerCommand('mobileflow.setUpEasProfiles', (folder) => projectBuild.setUpEasProfiles(folder)),
     vscode.commands.registerCommand('mobileflow.showReleaseSetup', (folder) => projectBuild.showReleaseSetup(folder)),
     vscode.commands.registerCommand('mobileflow.verifyArtifactSignature', () => projectBuild.verifySignature()),
     vscode.commands.registerCommand('mobileflow.bumpVersion', (folder) => projectBuild.bumpVersion(folder)),
