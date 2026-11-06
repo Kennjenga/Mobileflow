@@ -1,7 +1,7 @@
 {
   "name": "mobileflow",
   "displayName": "MobileFlow",
-  "description": "Android project builds, device automation and experimental iOS workflow planning for VS Code.",
+  "description": "Android builds, Expo EAS build profiles, device automation and visual workflows for VS Code.",
   "version": "0.5.1",
   "publisher": "kennbuilds",
   "license": "MIT",
@@ -251,6 +251,18 @@
         "title": "Export Release Pipeline to GitHub Actions",
         "category": "MobileFlow",
         "icon": "$(github-action)"
+      },
+      {
+        "command": "mobileflow.buildEasProfile",
+        "title": "Build with EAS Profile (Development, Preview, Production)",
+        "category": "MobileFlow",
+        "icon": "$(cloud-upload)"
+      },
+      {
+        "command": "mobileflow.setUpEasProfiles",
+        "title": "Set Up EAS Build Profiles",
+        "category": "MobileFlow",
+        "icon": "$(settings-gear)"
       }
     ],
     "viewsContainers": {

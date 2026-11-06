@@ -1,18 +1,19 @@
 # MobileFlow
 
-Android project builds, device automation and visual workflows inside VS Code, with experimental iOS planning.
+Android project builds, Expo EAS development/preview/production builds, device automation and visual workflows inside VS Code.
 
 **Development preview — version `0.5.1` (pre-release), publisher `kennbuilds`.** Pre-releases use odd minor versions and stable releases even ones. The `kennbuilds` publisher is registered; until the Marketplace listing is live, install the VSIX from [GitHub Releases](https://github.com/Kennjenga/Mobileflow/releases). This is not a stable release. The Marketplace listing page is [marketplace/README.md](marketplace/README.md).
 
 ## What MobileFlow does
 
 - Detect Flutter, Expo, React Native and native Android projects and build Android debug APKs, release APKs and release AABs after reviewing the exact folder and command.
+- Build Expo development clients, internal previews and production apps on EAS for Android or iOS using named profiles from `eas.json`.
 - Discover and explicitly select Android devices and running emulators.
 - Capture screenshots, install local APKs, stream Logcat and launch existing Android emulators.
 - Create sequential workflows for installation, app launch/stop, metadata, screenshots and bounded logs.
 - Create, validate, reorder, save, duplicate, import and export workflows in a visual editor.
 - Require exact-target confirmation, retain run artifacts and cancel remaining work without switching devices.
-- Edit and save iOS plans. iOS execution, building, signing and deployment are unavailable in MobileFlow.
+- Edit and save iOS plans. Local iOS execution, native Xcode builds and device deployment remain unavailable; Expo projects can use EAS cloud builds.
 
 Android actions use ADB and an installed APK, independently of the app's framework. This does not qualify Flutter, React Native or general Xcode projects for iOS builds. External xtool can build supported SwiftPM iOS projects with a separately prepared Swift toolchain and Apple SDK.
 
@@ -83,6 +84,26 @@ Expo apps do not necessarily contain native folders. MobileFlow detects the `exp
 The setup dialog shows the app folder and command. Commit or back up the app before approving: Expo prebuild creates `android/`, can update `package.json`/configuration and executes configuration plugins. It may download its native template. MobileFlow invokes the app’s installed Expo CLI through Node with `prebuild --platform android --no-install`; it does not use `npx` to fetch a missing CLI, install dependencies automatically, pass `--clean`, request iOS generation, or install anything on a device. See [Expo’s prebuild documentation](https://docs.expo.dev/workflow/continuous-native-generation/).
 
 The app must already have its Expo and React Native dependencies installed using its package manager, and a compatible Node runtime on PATH. Review manifest/config changes after generation and prepare any newly required dependencies before building. Complete native output is checked again before Gradle is offered. If an existing `android/` directory is incomplete, MobileFlow refuses generation over it; restore/resolve those files manually to preserve native customizations. Plain React Native projects without an Expo dependency must have their native Android files restored or the correct app root selected.
+
+## Development, preview and production builds with EAS
+
+For an Expo project, expand its **Build Projects** entry and choose **Build with EAS profile…** (or **MobileFlow: Build with EAS Profile (Development, Preview, Production)** from the Command Palette). Choose Android or iOS, select a profile, then review the project, profile and cloud-build confirmation. This works without an `android/` directory and does not run local Expo prebuild.
+
+If the project has no `eas.json`, use **Set up EAS build profiles…** to create a new file with:
+
+| Profile | Purpose |
+| --- | --- |
+| `development` | Development client with internal distribution and the development environment. Requires `expo-dev-client`; start Metro separately when using the client. |
+| `preview` | Internal test build with the preview environment. Normally includes the JavaScript bundle so testers do not need Metro. |
+| `production` | Store build using the production environment. Building does not submit it to a store. |
+
+Existing files are never replaced. Custom profile names, inherited settings (`extends`) and platform overrides are supported. Profile names use letters, digits, hyphens and underscores. MobileFlow reads configuration without evaluating `app.config.js` and never displays profile environment values. The EAS CLI evaluates project code when you confirm a build.
+
+Prepare the project first: install EAS CLI globally or as a project dependency, sign in with `eas login`, link the Expo project, configure signing credentials and EAS environments, and install `expo-dev-client` for a development-client profile. MobileFlow uses the installed CLI and runs `eas build --platform <android|ios> --profile <name> --non-interactive --freeze-credentials --wait`. It does not download CLI tools, log in or create signing credentials for you. Missing prerequisites are reported by MobileFlow or the EAS terminal.
+
+EAS uploads project source to Expo and may consume build quota or incur charges. Build hooks and dependencies run according to the project configuration, and version settings may update app versions. Logs and artifact download links appear in the build terminal. The extension waits for the CLI's successful exit; it does not automatically download, install or submit cloud artifacts. **Cancel build** stops the local task; a submitted cloud build may continue and must be cancelled from Expo's dashboard. Local release pipelines and GitHub Actions export continue to use the existing Gradle/Flutter build steps; EAS is a separate project action.
+
+See [Expo build profiles](https://docs.expo.dev/build/eas-json/) and the [EAS CLI reference](https://docs.expo.dev/eas/cli/). This integration has automated fixture coverage, but a real account-backed EAS build still needs qualification.
 
 ## Find an existing APK automatically
 

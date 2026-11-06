@@ -416,6 +416,60 @@ test('a release pipeline confirms once, then bumps, builds and verifies; a debug
     assert.match(failed.steps[2].message!,/app-release\.aab: debug key/);assert.match(errors.at(-1)!,/Release AAB for Google Play: failed/);
   } finally { autoExit=null;approval=undefined;controller.dispose(); await rm(root,{recursive:true,force:true}); }
 });
+test('EAS build profiles are confirmed, preserve native setup and refuse changed configuration or missing prerequisites', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'MobileFlow EAS flow-'));
+  const manifest = { dependencies: { expo: '*', 'expo-dev-client': '*' } };
+  await writeFile(join(root, 'package.json'), JSON.stringify(manifest));
+  const lines: string[] = [];
+  const controller = new ProjectBuildController({ appendLine: (line: string) => lines.push(line), show() {} } as any, undefined, {
+    planEas: async (project, profile, platform) => ({ ...project, directory: project.root, command: 'eas', args: ['build', '--profile', profile.name, '--platform', platform, '--wait'], shell: false, label: `EAS ${profile.name}` })
+  });
+  selectedFolder = root; selectedFolders = undefined; projectPicker = undefined; approvals = []; afterApproval = undefined;
+  vscode.workspace.isTrusted = true; vscode.env.remoteName = undefined;
+  const before = executions.length;
+  try {
+    await controller.select();
+    assert.ok(allRows(controller).some(row => row.command?.command === 'mobileflow.buildEasProfile'));
+    approval = undefined; await controller.setUpEasProfiles();
+    await assert.rejects(readFile(join(root, 'eas.json')));
+    approval = 'Create EAS profiles'; await controller.setUpEasProfiles();
+    const config = await readFile(join(root, 'eas.json'), 'utf8');
+    await controller.setUpEasProfiles(); assert.match(errors.at(-1)!, /already exists/);
+    assert.equal(await readFile(join(root, 'eas.json'), 'utf8'), config);
+
+    approval = undefined; await controller.buildEasProfile(); assert.equal(executions.length, before);
+    assert.match(lastWarningDetail, /Uploads project source to Expo/);
+    assert.match(lastWarningDetail, /cloud build may continue/);
+    approval = 'Build on EAS'; autoExit = 0;
+    projectPicker = items => items.find(item => item.value === 'ios') ?? items.find(item => item.profile?.name === 'preview') ?? items[0];
+    await controller.buildEasProfile();
+    assert.equal(executions.length, before + 1);
+    assert.deepEqual((executions.at(-1)!.task.execution as Execution).args, ['build', '--profile', 'preview', '--platform', 'ios', '--wait']);
+    await assert.rejects(readFile(join(root, 'android', 'settings.gradle')));
+
+    afterApproval = () => writeFileSync(join(root, 'eas.json'), config + '\n');
+    await controller.buildEasProfile(); assert.match(errors.at(-1)!, /configuration changed/);
+    assert.equal(executions.length, before + 1); afterApproval = undefined;
+
+    projectPicker = undefined;
+    await writeFile(join(root, 'package.json'), JSON.stringify({ dependencies: { expo: '*' } }));
+    await controller.buildEasProfile(); assert.match(errors.at(-1)!, /needs expo-dev-client/);
+    assert.equal(executions.length, before + 1);
+    vscode.workspace.isTrusted = false; await controller.buildEasProfile(); assert.match(errors.at(-1)!, /Trust the workspace/);
+    assert.equal(executions.length, before + 1);
+    assert.ok(lines.some(line => line.includes('cloud build may continue')));
+
+    vscode.workspace.isTrusted = true;
+    await writeFile(join(root, 'package.json'), JSON.stringify(manifest));
+    beforeTaskExit = () => controller.cancel();
+    await controller.buildEasProfile();
+    assert.ok(allRows(controller).some(row => row.label === 'EAS task stopped; check cloud build status'));
+  } finally {
+    approval = undefined; autoExit = null; projectPicker = undefined; afterApproval = undefined; beforeTaskExit = undefined; vscode.workspace.isTrusted = true;
+    controller.dispose(); await rm(root, { recursive: true, force: true });
+  }
+});
+
 test('Export to GitHub Actions writes a new workflow file at the repository root and never overwrites it', async () => {
   const { builtinReleasePipelines } = require('../src/workflows/releasePipeline') as typeof import('../src/workflows/releasePipeline');
   const repo = await mkdtemp(join(tmpdir(),'MobileFlow actions export-'));const root=join(repo,'apps','demo');

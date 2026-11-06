@@ -4,6 +4,7 @@ import { homedir } from 'node:os';
 import { mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
 import { BuildPlan, BuildVariant, BuildProject, detectBuildProject, findBuildApks, planBuild, planExpoAndroidSetup, planFlutterGradleRelease } from './projectBuild';
 import { BuildTaskRunner } from './BuildTaskRunner';
+import { createEasProfiles, easProfileDescription, planEasBuild, readEasProfiles, requireEasProject } from './easBuild';
 import { inspectReleaseSetup, releaseReport, releaseSummary, ReleaseSetup } from './releaseSetup';
 import { BumpKind, bumpVersionName, planVersionBump, ReleaseRecord, reuseWarning, VersionBumpPlan } from './versionBump';
 import { CommandCancelled, ProcessExecutor, ProcessRunner } from '../utils/processRunner';
@@ -33,6 +34,7 @@ export interface ProjectFolderStore { get(): unknown; set(folders: string[]): Pr
 export interface ReleaseHistoryStore { get(): unknown; set(history: Record<string, ReleaseRecord>): PromiseLike<void> }
 /** Optional services; tests replace processes, tools and network access. */
 export interface ProjectBuildOptions {
+  planEas?: typeof planEasBuild;
   processes?: ProcessExecutor;
   findTools?: (sdkPath?: string) => Promise<SignatureTools>;
   history?: ReleaseHistoryStore;
@@ -56,9 +58,10 @@ export class ProjectBuildController implements vscode.TreeDataProvider<BuildRow>
   private readonly history?: ReleaseHistoryStore;
   private readonly secrets?: SecretStore;
   private readonly fetchImpl?: Fetch;
+  private readonly easPlanner: typeof planEasBuild;
   constructor(private readonly output: vscode.OutputChannel, private readonly store?: ProjectFolderStore, options: ProjectBuildOptions = {}) {
     this.ownsProcesses = !options.processes; this.processes = options.processes ?? new ProcessRunner();
-    this.findTools = options.findTools ?? findSignatureTools; this.history = options.history; this.secrets = options.secrets; this.fetchImpl = options.fetch;
+    this.findTools = options.findTools ?? findSignatureTools; this.history = options.history; this.secrets = options.secrets; this.fetchImpl = options.fetch; this.easPlanner = options.planEas ?? planEasBuild;
   }
   private key(root: string): string { return process.platform === 'win32' ? root.toLowerCase() : root; }
   getChildren(parent?: BuildRow): BuildRow[] {
@@ -68,7 +71,7 @@ export class ProjectBuildController implements vscode.TreeDataProvider<BuildRow>
     const target = vscode.Uri.file(entry.root);
     const action = (label: string, icon: string, command: string, args: unknown[] = [target]): BuildRow => ({ label, icon, folder: entry.root, command: { command, title: label, arguments: args } });
     if (this.busy) return [{ label: entry.status, icon: this.active === entry ? 'loading~spin' : 'info', folder: entry.root },
-      ...(this.active === entry ? [action('Cancel build', 'debug-stop', 'mobileflow.cancelProjectBuild', [])] : [{label:'Another project operation is in progress',icon:'info'}])];
+      ...(this.active === entry ? [action(entry.status.startsWith('EAS ') ? 'Stop EAS task (cloud build may continue)' : 'Cancel build', 'debug-stop', 'mobileflow.cancelProjectBuild', [])] : [{label:'Another project operation is in progress',icon:'info'}])];
     const release = entry.available && entry.project ? entry.release : undefined;
     return [
       { label: entry.status, icon: 'info', folder: entry.root },
@@ -84,6 +87,7 @@ export class ProjectBuildController implements vscode.TreeDataProvider<BuildRow>
         : [action(entry.project.needsAndroidSetup ? 'Prepare Android & build APK…' : 'Build APK · Debug', 'play', 'mobileflow.buildProject')]),
       ...(entry.available && entry.project ? [action('Build APK · Release', 'package', 'mobileflow.buildReleaseApk'), action('Build AAB · Release (Google Play)', 'package', 'mobileflow.buildReleaseAab'), action('Bump version…', 'arrow-up', 'mobileflow.bumpVersion'), ...(this.secrets ? [action('Publish to Google Play…', 'cloud-upload', 'mobileflow.publishToPlay'), action('Manage Google Play rollout…', 'settings-gear', 'mobileflow.managePlayRollout')] : [])] : []),
       ...(entry.available && entry.project?.needsAndroidSetup ? [action('Prepare Expo Android project…', 'tools', 'mobileflow.prepareAndroidProject')] : []),
+      ...(entry.available && entry.project?.kind === 'Expo' ? [action('Build with EAS profile…', 'cloud-upload', 'mobileflow.buildEasProfile'), action('Set up EAS build profiles…', 'settings-gear', 'mobileflow.setUpEasProfiles')] : []),
       ...entry.artifacts.map(file => {
         const signature = entry.signatures?.[file];
         return { ...action(basename(file), signature && signature.status !== 'release' ? 'warning' : 'package', 'mobileflow.revealBuildArtifact', [file]), description: signature ? signatureLabel(signature) : undefined };
@@ -171,7 +175,7 @@ export class ProjectBuildController implements vscode.TreeDataProvider<BuildRow>
     if (chosen[0].scheme !== 'file') throw new Error('Choose a local app or APK folder.');
     const entry = await this.addRoot(chosen[0].fsPath); await this.persist(); return entry;
   }
-  private async operate(target: FolderTarget | undefined, action: (entry: FolderEntry) => Promise<void>, failure: string): Promise<void> {
+  private async operate(target: FolderTarget | undefined, action: (entry: FolderEntry) => Promise<void>, failure: string, cancelledStatus = 'Build cancelled'): Promise<void> {
     await this.restore();
     if (this.busy || this.stopped) { if (!this.stopped) void vscode.window.showInformationMessage('A MobileFlow project operation is already running. Finish or cancel it first.'); return; }
     this.busy = true; this.cancelled = false;
@@ -180,11 +184,11 @@ export class ProjectBuildController implements vscode.TreeDataProvider<BuildRow>
       this.requireLocalTrust(); entry = await this.resolveTarget(target); if (!entry || this.stopped || this.cancelled) return;
       this.active = entry; entry.status = 'Preparing…'; this.changed.fire(); await action(entry);
     } catch (error) {
-      if (entry) entry.status = error instanceof CommandCancelled ? 'Build cancelled' : failure;
+      if (entry) entry.status = error instanceof CommandCancelled ? cancelledStatus : failure;
       if (error instanceof CommandCancelled) this.output.appendLine('Operation cancelled. Completed build outputs or downloaded dependencies may remain.');
       else this.report(error);
     } finally {
-      if (entry && this.cancelled) entry.status = 'Build cancelled';
+      if (entry && this.cancelled) entry.status = cancelledStatus;
       else if (entry && entry.status === 'Preparing…') entry.status = entry.project?.needsAndroidSetup ? 'Android setup required' : 'Ready to build or install';
       this.busy = false; this.active = undefined; if (!this.stopped) this.changed.fire();
     }
@@ -201,6 +205,42 @@ export class ProjectBuildController implements vscode.TreeDataProvider<BuildRow>
       if (decision !== prepared.button || this.stopped || this.cancelled) return;
       if (await this.executeBuild(entry, prepared)) this.notifyBuild(entry, prepared);
     }, 'Build failed');
+  }
+  async setUpEasProfiles(target?: FolderTarget): Promise<void> {
+    await this.operate(target, async entry => {
+      const project = await detectBuildProject(entry.root); requireEasProject(project); entry.project = project;
+      const decision = await vscode.window.showWarningMessage('Create development, preview and production build profiles?', { modal: true,
+        detail: `Project: ${project.root}\nFile: ${join(project.root, 'eas.json')}\n\nCreates a new eas.json with a development client profile, an internal preview profile and a production store profile. An existing file is never replaced. No build starts. Install expo-dev-client for development builds, then set up your Expo account, project and signing credentials with EAS CLI.` }, 'Create EAS profiles');
+      if (decision !== 'Create EAS profiles' || this.stopped || this.cancelled) return;
+      this.requireLocalTrust();
+      const file = await createEasProfiles(project); entry.status = 'EAS build profiles created';
+      this.output.appendLine(`Created ${file}. Install expo-dev-client for development builds, sign in with eas login, then configure this project and its signing credentials with EAS CLI. Use Build with EAS profile to choose a profile and platform.`);
+      void vscode.window.showInformationMessage('Created eas.json. Configure EAS access and credentials, then choose Build with EAS profile.');
+    }, 'EAS profile setup failed');
+  }
+  async buildEasProfile(target?: FolderTarget): Promise<void> {
+    await this.operate(target, async entry => {
+      const project = await detectBuildProject(entry.root); entry.project = project;
+      const config = await readEasProfiles(project);
+      const platform = await vscode.window.showQuickPick([{ label: 'Android', value: 'android' as const }, { label: 'iOS', value: 'ios' as const }], { placeHolder: 'Choose the platform to build on EAS' });
+      if (!platform || this.stopped || this.cancelled) return;
+      const choice = await vscode.window.showQuickPick(config.profiles.map(profile => ({ label: profile.name, description: easProfileDescription(profile, platform.value), profile })), { placeHolder: 'Choose development, preview, production or another eas.json profile' });
+      if (!choice || this.stopped || this.cancelled) return;
+      if (choice.profile[platform.value].developmentClient && !config.hasDevelopmentClient) throw new Error('This development profile needs expo-dev-client. Install it in the project with Expo tooling, then retry.');
+      const plan = await this.easPlanner(project, choice.profile, platform.value);
+      const decision = await vscode.window.showWarningMessage(`Build ${choice.profile.name} for ${platform.label} on EAS?`, { modal: true,
+        detail: `Project: ${project.root}\nProfile: ${choice.profile.name}\nPlatform: ${platform.label}\n${easProfileDescription(choice.profile, platform.value)}\n\nUses your installed EAS CLI and signed-in Expo account. Uploads project source to Expo's build service, runs project and dependency code, and uses your configured EAS environment and signing credentials. Build quota or charges may apply. Profile settings may update app versions. The build terminal shows progress and artifact links.\n\nCommand: ${plan.command} ${plan.args.join(' ')}\n\nMobileFlow waits for completion. Cancel stops the local task; a submitted cloud build may continue and must be cancelled from Expo's dashboard. This action does not submit to Google Play or the App Store, install apps, or start Metro.` }, 'Build on EAS');
+      if (decision !== 'Build on EAS' || this.stopped || this.cancelled) return;
+      this.requireLocalTrust();
+      const fresh = await readEasProfiles(project);
+      if (fresh.source !== config.source || fresh.hasDevelopmentClient !== config.hasDevelopmentClient) throw new Error('EAS configuration changed while the confirmation was open. Review the build again.');
+      entry.status = `EAS ${choice.profile.name} · ${platform.label} building`; this.changed.fire();
+      this.output.appendLine(`Starting EAS ${choice.profile.name} for ${platform.label}: ${project.root}\nBuild progress and artifact links are in the build terminal. Cancellation stops local waiting; a submitted cloud build may continue on Expo.`);
+      await this.runner.run(plan);
+      if (this.stopped || this.cancelled) return;
+      entry.status = `EAS ${choice.profile.name} · ${platform.label} succeeded`;
+      void vscode.window.showInformationMessage(`EAS ${choice.profile.name} build completed for ${platform.label}. Open its artifact link in the build terminal.${choice.profile[platform.value].developmentClient ? ' Start Metro separately to use this development client.' : ''} No store submission was performed.`);
+    }, 'EAS build failed', 'EAS task stopped; check cloud build status');
   }
   /** Every check and the confirmation text for a build, without asking anything or running anything. */
   private async prepareBuild(entry: FolderEntry, project: BuildProject, variant: BuildVariant): Promise<PreparedBuild> {

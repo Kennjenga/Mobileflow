@@ -1,10 +1,12 @@
 # MobileFlow
 
-Build Android apps, manage devices and emulators, and run repeatable device workflows without leaving VS Code.
+Build Android apps locally, build Expo apps with EAS profiles, and manage devices, emulators and repeatable workflows without leaving VS Code.
 
-> **Preview release.** MobileFlow is in active development. Android features are available today. iOS support is limited to device discovery and workflow planning for now.
+> **Preview release.** MobileFlow is in active development. Local iOS support is limited to device discovery and workflow planning. Expo projects can also request Android or iOS cloud builds through an installed EAS CLI; real EAS builds still need qualification.
 
 ## Features
+
+- **Development, preview and production builds.** For Expo projects, choose **Build with EAS profile…**, select Android or iOS and choose a profile from `eas.json`. **Set up EAS build profiles…** creates development-client, internal preview and production profiles without replacing existing settings. Uses your installed EAS CLI and configured Expo account, environments and signing credentials. Build logs and artifact links appear in the terminal. Cloud builds require confirmation and may consume quota or incur charges. Cancel stops local waiting; cancel a submitted cloud build separately on Expo. Store submission and artifact installation are separate actions.
 
 - **Build Android apps from any folder.** Detects Flutter, Expo, React Native and native Android projects and builds a debug APK, release APK or release AAB (Google Play). You review the folder and exact command before anything runs.
 - **Devices and emulators.** Discover connected Android devices and running emulators, choose the active device, launch or stop emulators, and capture screenshots.
@@ -60,7 +62,7 @@ Search **MobileFlow** in Settings. If the Android SDK isn't found automatically 
 
 ## Known limitations
 
-- iOS: experimental iPhone discovery uses xtool and is turned off by default. iOS builds, installs and app execution are not available yet. On some Linux hosts, a known usbmuxd issue can interrupt discovery.
+- iOS: experimental iPhone discovery uses xtool and is turned off by default. Native local iOS builds, installs and app execution are not available yet; Expo projects can use EAS cloud builds. On some Linux hosts, a known usbmuxd issue can interrupt discovery.
 - Cancelling a workflow stops the remaining steps, but it can't undo changes already made on the device.
 - Physical USB reconnection and native macOS/Linux testing are still being qualified.
 
@@ -73,6 +75,8 @@ Coming next: store listing sync for Google Play, iOS builds and deployment, and 
 MobileFlow collects no telemetry or personal data. It runs the Android tools you have installed (such as `adb`, the emulator and your project's Gradle wrapper) on your machine, only when you start an action. Screenshots, logs and workflow files stay in local VS Code storage.
 
 The only network requests MobileFlow makes itself are to Google, and only when you run **Publish to Google Play** or **Manage Google Play rollout**: it signs in with your service-account key (`oauth2.googleapis.com`) and reads or updates your app's releases (`androidpublisher.googleapis.com`). Uploads and rollout changes happen only after you confirm them. Your service-account key and upload-key passwords are kept in VS Code's encrypted secret storage and are never sent anywhere else or written to logs.
+
+When you confirm an EAS build, the EAS CLI uploads project source to Expo and uses your configured Expo account, build environment and signing credentials. MobileFlow does not copy those credentials into its own storage. EAS build traffic and project build scripts are separate from the extension's direct Google API requests described above.
 
 ## Feedback
 
