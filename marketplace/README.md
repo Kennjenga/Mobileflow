@@ -6,6 +6,8 @@ Build Android apps locally, build Expo apps with EAS profiles, and manage device
 
 ## Features
 
+- **Local release dashboard.** Open **MobileFlow: Show Release Dashboard** to compare saved projects' local versions, Android signing configuration, recorded build version codes, session artifacts and EAS profiles. Refresh reads local files only. Google Play and App Store/TestFlight versions, uploads, review and rollout data are explicitly unverified; live store synchronization is not included.
+
 - **Development, preview and production builds.** For Expo projects, choose **Build with EAS profile…**, select Android or iOS and choose a profile from `eas.json`. **Set up EAS build profiles…** creates development-client, internal preview and production profiles without replacing existing settings. Uses your installed EAS CLI and configured Expo account, environments and signing credentials. Build logs and artifact links appear in the terminal. Cloud builds require confirmation and may consume quota or incur charges. Cancel stops local waiting; cancel a submitted cloud build separately on Expo. Store submission and artifact installation are separate actions.
 
 - **Build Android apps from any folder.** Detects Flutter, Expo, React Native and native Android projects and builds a debug APK, release APK or release AAB (Google Play). You review the folder and exact command before anything runs.

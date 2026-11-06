@@ -42,6 +42,8 @@
   },
   "contributes": {
     "commands": [
+      { "command": "mobileflow.showReleaseDashboard", "title": "Show Release Dashboard", "category": "MobileFlow", "icon": "$(versions)" },
+      { "command": "mobileflow.refreshReleases", "title": "Refresh Releases", "category": "MobileFlow", "icon": "$(refresh)" },
       {
         "command": "mobileflow.refreshDevices",
         "title": "Refresh Devices",
@@ -276,6 +278,7 @@
     },
     "views": {
       "mobileflow": [
+        { "id": "mobileflow.releases", "name": "Releases" },
         {
           "id": "mobileflow.projectBuild",
           "name": "Build Projects"
@@ -296,6 +299,8 @@
     },
     "menus": {
       "view/title": [
+        { "command": "mobileflow.refreshReleases", "when": "view == mobileflow.releases", "group": "navigation@0" },
+        { "command": "mobileflow.addBuildProjects", "when": "view == mobileflow.releases", "group": "navigation@1" },
         {
           "command": "mobileflow.refreshDevices",
           "when": "view == mobileflow.devices",
@@ -475,6 +480,7 @@
       }
     },
     "viewsWelcome": [
+      { "view": "mobileflow.releases", "contents": "Track local release readiness for your saved app projects.\n[Add project folders](command:mobileflow.addBuildProjects)\nOpening this view never builds, uploads or contacts a store." },
       {
         "view": "mobileflow.projectBuild",
         "contents": "Keep several apps or APK folders here. Adding folders never builds or installs them.\n[Add folders\u2026](command:mobileflow.addBuildProjects)\n[Install APK from Folder](command:mobileflow.installApkFromFolder)\nEach folder has its own build and install actions. Select several folders in the picker, or add more later."

@@ -223,3 +223,11 @@ gh secret set MOBILEFLOW_UPLOAD_KEY_PASSWORD
 ```
 
 Then commit `.github/workflows/mobileflow-<pipeline-id>.yml` and push a `v*` tag, or run the workflow from the **Actions** tab. A successful release build does not establish store readiness. AAB files are build outputs for distribution and cannot be installed directly using the APK install action. Native Windows/macOS and real release builds still need qualification. See the [Android command-line build guide](https://developer.android.com/build/building-cmdline), [Flutter release guide](https://docs.flutter.dev/deployment/android), and [AAPT2 documentation](https://developer.android.com/tools/aapt2).
+
+## Release dashboard
+
+Open **MobileFlow ? Releases** or run **MobileFlow: Show Release Dashboard**. Add app folders using the header button, then expand a project to see its local version, Android signing configuration, highest recorded local release version code, this session?s discovered artifacts and signature results, and configured EAS profiles. Use **Refresh Releases** after editing project files. MobileFlow operations refresh the view automatically.
+
+Opening or refreshing the dashboard only reads local files. It never runs project code, reads credentials, starts builds or contacts a store. Artifact verification results describe the last check in this session; changed artifacts need verification again. Recorded build history survives restart, while session statuses and artifact lists do not.
+
+Google Play and App Store/TestFlight versions, last uploads, rollout and review status are explicitly **unverified**. Live store synchronization is not implemented in this dashboard yet. A local build or successful EAS command is not evidence of store publication. Build actions in the dashboard retain their existing review and confirmation prompts.

@@ -1,4 +1,5 @@
 import { ProjectBuildController } from './build/ProjectBuildController';
+import { ReleaseDashboardProvider } from './views/ReleaseDashboardProvider';
 import { XtoolResolver } from './platforms/ios/XtoolResolver';
 import { XtoolTransport } from './platforms/ios/XtoolTransport';
 import { XtoolClient } from './platforms/ios/XtoolClient';
@@ -42,6 +43,11 @@ export function activate(context: vscode.ExtensionContext): void {
   const projectBuild = new ProjectBuildController(buildOutput, { get: () => profileStorage.get('mobileflow.projectFolders.v1'), set: folders => profileStorage.update('mobileflow.projectFolders.v1', folders) },
     { history: { get: () => profileStorage.get('mobileflow.releaseHistory.v1'), set: history => profileStorage.update('mobileflow.releaseHistory.v1', history) }, secrets: context.secrets });
   const projectBuildView = vscode.window.createTreeView('mobileflow.projectBuild', { treeDataProvider: projectBuild });
+  const releases = new ReleaseDashboardProvider(projectBuild);
+  const releasesView = vscode.window.createTreeView('mobileflow.releases', { treeDataProvider: releases });
+  context.subscriptions.push(releases, releasesView,
+    vscode.commands.registerCommand('mobileflow.refreshReleases', () => releases.refresh()),
+    vscode.commands.registerCommand('mobileflow.showReleaseDashboard', () => vscode.commands.executeCommand('mobileflow.releases.focus')));
   context.subscriptions.push(buildOutput, projectBuild, projectBuildView,
     vscode.commands.registerCommand('mobileflow.selectBuildProject', () => projectBuild.select()),
     vscode.commands.registerCommand('mobileflow.addBuildProjects', () => projectBuild.select()),
