@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import type { ReleaseSnapshot } from '../views/ReleaseDashboardProvider';
 import { basename, dirname, isAbsolute, join, relative } from 'node:path';
 import { homedir } from 'node:os';
 import { mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
@@ -103,6 +104,43 @@ export class ProjectBuildController implements vscode.TreeDataProvider<BuildRow>
     return item;
   }
   restore(): Promise<void> { return this.restoring ??= this.loadSaved(); }
+  /** Passive local inspection only: no processes, network, credential reads or project code. */
+  async releaseSnapshots(): Promise<ReleaseSnapshot[]> {
+    if (this.stopped) return [];
+    // Do not call restore(): the build tree also loads signing profiles there.
+    const saved = this.store?.get();
+    const roots = new Map<string, string>();
+    if (Array.isArray(saved)) for (const root of saved.slice(0, 50)) {
+      if (typeof root === 'string' && isAbsolute(root)) roots.set(this.key(root), root);
+    }
+    for (const entry of this.folders.values()) roots.set(this.key(entry.root), entry.root);
+    return Promise.all([...roots.values()].map(async root => {
+      try { root = await realpath(root); } catch { /* Preserve unavailable saved locations. */ }
+      const entry = this.folders.get(this.key(root));
+      const snapshot: ReleaseSnapshot = { root, available: false,
+        status: entry?.status ?? 'No operation recorded this session', history: this.releaseHistory(root), artifacts: [] };
+      try { snapshot.available = (await stat(root)).isDirectory(); } catch { /* Missing folder. */ }
+      if (!snapshot.available) return snapshot;
+      let project: BuildProject | undefined;
+      try { project = await detectBuildProject(root); snapshot.kind = project.kind; } catch { /* APK-only folder. */ }
+      if (project) {
+        try { snapshot.release = await inspectReleaseSetup(project); }
+        catch { snapshot.error = 'Local release configuration could not be inspected. Check the project files and refresh.'; }
+        if (project.kind === 'Expo') {
+          try {
+            const config = await readEasProfiles(project);
+            snapshot.profiles = config.profiles.map(profile => ({ name: profile.name,
+              android: easProfileDescription(profile, 'android'), ios: easProfileDescription(profile, 'ios') }));
+          } catch (error) { snapshot.easError = error instanceof Error ? error.message : 'EAS profiles could not be inspected.'; }
+        }
+      }
+      snapshot.artifacts = await Promise.all((entry?.artifacts ?? []).map(async file => {
+        let available = false; try { available = (await stat(file)).isFile(); } catch { /* Removed output. */ }
+        return { file, available, signature: entry?.signatures?.[file] ? signatureLabel(entry.signatures[file]) : 'Signature not verified' };
+      }));
+      return snapshot;
+    }));
+  }
   private async loadSaved(): Promise<void> {
     try {
       const saved = this.store?.get(); if (!Array.isArray(saved)) return;

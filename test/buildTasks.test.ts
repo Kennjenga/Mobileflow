@@ -58,6 +58,42 @@ const { BuildTaskRunner } = require('../src/build/BuildTaskRunner') as typeof im
 loader._load = (id, ...args) => id === 'vscode' ? vscode : original.call(Module, id, ...args);
 const { ProjectBuildController } = require('../src/build/ProjectBuildController') as typeof import('../src/build/ProjectBuildController'); loader._load = original;
 function allRows(controller: InstanceType<typeof ProjectBuildController>) { return controller.getChildren(undefined).flatMap(parent=>[parent,...controller.getChildren(parent)]); }
+test('release snapshots refresh local files, omit EAS secrets, and never execute builds or fetch stores', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'mobileflow-dashboard-'));
+  const missing = join(root, 'missing');
+  let secretsRead = 0, network = 0;
+  const controller = new ProjectBuildController({ appendLine() {}, show() {} } as any,
+    { get: () => [root, missing], set: async () => {} }, {
+      secrets: { get: async () => { secretsRead++; return undefined; }, store: async () => {}, delete: async () => {} },
+      fetch: async () => { network++; throw Error('No network allowed'); },
+      history: { get: () => ({ [process.platform === 'win32' ? root.toLowerCase() : root]: { versionCode: 4, builtAt: '2026-11-06' } }), set: async () => {} }
+    });
+  const executionsBefore = executions.length;
+  try {
+    await writeFile(join(root, 'package.json'), JSON.stringify({ dependencies: { expo: '*' } }));
+    await writeFile(join(root, 'app.json'), JSON.stringify({ expo: { version: '1.0.0', android: { versionCode: 5 } } }));
+    await writeFile(join(root, 'eas.json'), JSON.stringify({ build: { preview: { distribution: 'internal', env: { TOKEN: 'never-display-this' } } } }));
+    const cold = await controller.releaseSnapshots();
+    assert.equal(secretsRead, 0); assert.equal(cold[0].kind, 'Expo');
+    await controller.restore(); const readsAfterRestore = secretsRead;
+    const first = await controller.releaseSnapshots();
+    assert.equal(first[0].release?.versionCode, 5);
+    assert.equal(first[0].history?.versionCode, 4);
+    assert.equal(first[0].profiles?.[0].name, 'preview');
+    assert.equal(first[1].available, false);
+    assert.ok(!JSON.stringify(first).includes('never-display-this'));
+    await writeFile(join(root, 'app.json'), JSON.stringify({ expo: { version: '1.1.0', android: { versionCode: 6 } } }));
+    await writeFile(join(root, 'eas.json'), '{broken');
+    const refreshed = await controller.releaseSnapshots();
+    assert.equal(refreshed[0].release?.versionCode, 6);
+    assert.match(refreshed[0].easError!, /JSON/);
+    await mkdir(missing);
+    await writeFile(join(missing, 'package.json'), JSON.stringify({ dependencies: { expo: '*' } }));
+    const recovered = await controller.releaseSnapshots();
+    assert.equal(recovered[1].available, true); assert.equal(recovered[1].kind, 'Expo');
+    assert.equal(secretsRead, readsAfterRestore); assert.equal(network, 0); assert.equal(executions.length, executionsBefore);
+  } finally { controller.dispose(); await rm(root, { recursive: true, force: true }); }
+});
 const plan: BuildPlan = { root: '/tmp/app with spaces', directory: '/tmp/app with spaces/android', kind: 'Native Android', command: '/tmp/app with spaces/android/gradlew', args: ['assembleDebug'], shell: false };
 const finish = (execution: any, exitCode: number | undefined) => { for (const listener of processListeners) listener({ execution, exitCode }); };
 
