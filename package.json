@@ -199,6 +199,18 @@
         "icon": "$(package)"
       },
       {
+        "command": "mobileflow.buildIosSimulator",
+        "title": "Build iOS Simulator App",
+        "category": "MobileFlow",
+        "icon": "$(device-mobile)"
+      },
+      {
+        "command": "mobileflow.buildIosArchive",
+        "title": "Build iOS Archive and IPA",
+        "category": "MobileFlow",
+        "icon": "$(package)"
+      },
+      {
         "command": "mobileflow.showReleaseSetup",
         "title": "Check Android Release Setup",
         "category": "MobileFlow",

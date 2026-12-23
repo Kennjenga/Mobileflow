@@ -381,6 +381,44 @@ test('Manage Google Play rollout only reads until the change is confirmed, then 
     assert.match(lines.join('\n'),/xyz\.kennbuilds\.app production versionCode 46: halted at 10%/);assert.ok(!lines.join('\n').includes('ya29.rollout-token'));
   } finally { projectPicker=undefined;inputs=[];approval=undefined;controller.dispose(); await rm(root,{recursive:true,force:true}); }
 });
+test('iOS archive builds list schemes, confirm every command, then archive and export an IPA on macOS only', async () => {
+  const root = await mkdtemp(join(tmpdir(),'MobileFlow ios app-'));
+  await mkdir(join(root,'Demo.xcworkspace'),{recursive:true});
+  const listed:string[][]=[];
+  const processes={run:async(_file:string,args:readonly string[])=>{listed.push([...args]);return {stdout:Buffer.from('{"workspace":{"schemes":["Demo","DemoWidget"]}}'),stderr:Buffer.alloc(0)};}};
+  const lines:string[]=[];const controller=new ProjectBuildController({appendLine:(line:string)=>lines.push(line),show(){}} as any,undefined,{processes,platform:'darwin'});
+  const other=new ProjectBuildController({appendLine(){},show(){}} as any,undefined,{processes,platform:'win32'});
+  selectedFolder=root;selectedFolders=undefined;approvals=[];afterApproval=undefined;vscode.workspace.isTrusted=true;vscode.env.remoteName=undefined;
+  const picks:string[][]=[];
+  projectPicker=items=>{picks.push(items.map(item=>item.label));return items.find(item=>item.label==='Demo'||item.label==='Ad hoc')??items[0];};
+  const before=executions.length;const derived=join(root,'build','mobileflow-ios');
+  try {
+    await controller.select();
+    assert.ok(allRows(controller).some(row=>row.label==='Build iOS · Archive and IPA\u2026'&&row.command?.command==='mobileflow.buildIosArchive'));
+    assert.ok(allRows(controller).some(row=>row.description==='Xcode · Ready to build or install'));
+    assert.ok(!allRows(controller).some(row=>row.label==='Building requires an app project root'));
+    approval=undefined;await controller.buildIos(undefined,'ios-archive');
+    assert.equal(executions.length,before,'nothing runs until the build is confirmed');
+    assert.deepEqual(listed,[['-list','-json','-workspace',join(root,'Demo.xcworkspace')]]);
+    assert.deepEqual(picks,[['Demo','DemoWidget'],['Release','Debug'],['Development','Ad hoc','App Store']]);
+    assert.match(lastWarningDetail,/Scheme: Demo \(Release\)\nExport: ad-hoc\nCommands:\n\/usr\/bin\/xcodebuild -workspace .* archive\n\/usr\/bin\/xcodebuild -exportArchive /);
+    assert.match(lastWarningDetail,/does not create or change certificates or profiles, and nothing is uploaded/);
+
+    approval='Build iOS';autoExit=0;
+    beforeTaskExit=task=>{if(task.execution&&(task.execution as any).args[0]==='-exportArchive'){mkdirSync(join(derived,'Export','ad-hoc'),{recursive:true});writeFileSync(join(derived,'Export','ad-hoc','Demo.ipa'),'IPA');}};
+    await controller.buildIos(undefined,'ios-archive');
+    const ran=executions.slice(before).map(execution=>execution.task.execution);
+    assert.deepEqual(ran.map(execution=>[execution.command,execution.args.at(-1)==='archive'?'archive':execution.args[0],execution.options.cwd]),[['/usr/bin/xcodebuild','archive',root],['/usr/bin/xcodebuild','-exportArchive',root]]);
+    assert.equal(await readFile(join(derived,'ExportOptions-ad-hoc.plist'),'utf8').then(text=>/<string>ad-hoc<\/string>/.test(text)),true);
+    assert.ok(allRows(controller).some(row=>row.label==='iOS build succeeded'));assert.ok(allRows(controller).some(row=>row.label==='Demo.ipa'));
+    assert.match(lines.join('\n'),/iOS outputs:\n.*Demo\.ipa/);
+
+    await other.select();
+    assert.ok(allRows(other).some(row=>row.label==='iOS builds need macOS with Xcode'));
+    assert.ok(!allRows(other).some(row=>row.command?.command==='mobileflow.buildIosSimulator'));
+    const count=executions.length;await other.buildIos(undefined,'ios-simulator');assert.equal(executions.length,count);assert.match(errors.at(-1)!,/need macOS with Xcode/);
+  } finally { projectPicker=undefined;beforeTaskExit=undefined;autoExit=null;approval=undefined;controller.dispose();other.dispose(); await rm(root,{recursive:true,force:true}); }
+});
 test('Update Google Play store listing sends nothing until confirmed, then updates text and images in one edit', async () => {
   const root = await mkdtemp(join(tmpdir(),'MobileFlow play listing-'));
   await mkdir(join(root,'app'),{recursive:true});

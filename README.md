@@ -13,7 +13,8 @@ Android project builds, Expo EAS development/preview/production builds, device a
 - Create sequential workflows for installation, app launch/stop, metadata, screenshots and bounded logs.
 - Create, validate, reorder, save, duplicate, import and export workflows in a visual editor.
 - Require exact-target confirmation, retain run artifacts and cancel remaining work without switching devices.
-- Edit and save iOS plans. Local iOS execution, native Xcode builds and device deployment remain unavailable; Expo projects can use EAS cloud builds.
+- Build iOS Simulator apps and signed IPAs on macOS for Xcode projects and workspaces, Flutter, React Native and Expo (with `ios/`), and Simulator builds of Swift packages. On Windows and Linux, Expo projects can use EAS cloud builds.
+- Edit and save iOS plans. Local iOS device deployment remains unavailable.
 
 Android actions use ADB and an installed APK, independently of the app's framework. This does not qualify Flutter, React Native or general Xcode projects for iOS builds. External xtool can build supported SwiftPM iOS projects with a separately prepared Swift toolchain and Apple SDK.
 
@@ -104,6 +105,23 @@ Prepare the project first: install EAS CLI globally or as a project dependency, 
 EAS uploads project source to Expo and may consume build quota or incur charges. Build hooks and dependencies run according to the project configuration, and version settings may update app versions. Logs and artifact download links appear in the build terminal. The extension waits for the CLI's successful exit; it does not automatically download, install or submit cloud artifacts. **Cancel build** stops the local task; a submitted cloud build may continue and must be cancelled from Expo's dashboard. Local release pipelines and GitHub Actions export continue to use the existing Gradle/Flutter build steps; EAS is a separate project action.
 
 See [Expo build profiles](https://docs.expo.dev/build/eas-json/) and the [EAS CLI reference](https://docs.expo.dev/eas/cli/). This integration has automated fixture coverage, but a real account-backed EAS build still needs qualification.
+
+## Build an iOS app on macOS
+
+Native iOS builds need macOS with Xcode. Add the app folder to **Build Projects**. MobileFlow detects, without running anything:
+
+- an Xcode workspace or project in the folder or its `ios/` folder (a workspace wins, because CocoaPods apps need it),
+- Flutter (`ios/Runner`), React Native and Expo apps with an `ios/` folder,
+- a Swift package (`Package.swift`), built for the Simulator only.
+
+Choose **Build iOS · Simulator** or **Build iOS · Archive and IPA…** (or **MobileFlow: Build iOS Simulator App** / **Build iOS Archive and IPA**). MobileFlow lists schemes with `xcodebuild -list -json`, asks for the scheme and configuration (Debug first for the Simulator, Release first for archives), and for archives the export method: development, ad hoc or App Store. A confirmation lists every command before anything runs.
+
+- Simulator: `xcodebuild -scheme <S> -configuration <C> -sdk iphonesimulator -destination "generic/platform=iOS Simulator" -derivedDataPath <app>/build/mobileflow-ios build`.
+- Archive: `xcodebuild ... -destination generic/platform=iOS archive`, then `xcodebuild -exportArchive` to `build/mobileflow-ios/Export/<method>/`. MobileFlow writes `ExportOptions-<method>.plist` (automatic signing) next to the derived data, or uses the project's own `ExportOptions.plist` when the app folder has one.
+- Flutter: `flutter build ios --simulator --debug --no-pub` and `flutter build ipa --release --no-pub --export-method <method>` (or `--export-options-plist`). Flutter runs `pod install` itself.
+- React Native, Expo and Xcode apps with a `Podfile`: when `Pods/Manifest.lock` is missing or does not match `Podfile.lock`, MobileFlow offers `pod install` with its own confirmation first. It never runs it without one.
+
+Outputs (`.app`, `.xcarchive`, `.ipa`) are found in the conventional folders and listed under the project. Builds run as VS Code tasks, so **Cancel build** stops the task and its process tree. Signing uses the project's settings and the certificates and profiles already on the Mac. MobileFlow does not pass `-allowProvisioningUpdates`, create certificates or profiles, or upload anything. `build/` inside the app folder holds the outputs; add it to `.gitignore` if your project does not already ignore it. Expo apps without `ios/` and anyone on Windows or Linux can use **Build with EAS profile…** instead. This is covered by automated tests with fake tools; a real macOS qualification run is tracked in #6.
 
 ## Find an existing APK automatically
 
