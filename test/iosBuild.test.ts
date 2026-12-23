@@ -147,3 +147,16 @@ test('outputs are found only in the conventional folders: .app bundles, archives
     assert.deepEqual(await findIosOutputs(app, 'ios-archive'), [join(build, 'archive', 'Runner.xcarchive'), join(build, 'ipa', 'Runner.ipa')]);
   } finally { await f.dispose(); await flutter.dispose(); }
 });
+
+test('automatic signing adds the App Store Connect key flags to archive and export, and only there', async () => {
+  const f = await fixture({}, ['Demo.xcworkspace']);
+  try {
+    const target = (await detectIosTarget(f.root))!, authentication = { keyPath: '/tmp/k/AuthKey_2X9R4HXF34.p8', keyId: '2X9R4HXF34', issuerId: '57246542-96fe-1a63-e053-0824d011072a' };
+    const flags = ['-allowProvisioningUpdates', '-authenticationKeyPath', authentication.keyPath, '-authenticationKeyID', authentication.keyId, '-authenticationKeyIssuerID', authentication.issuerId];
+    const plan = await planIosBuild(target, { variant: 'ios-archive', scheme: 'Demo', method: 'app-store', authentication }, 'darwin');
+    assert.deepEqual(plan.steps[0].args.slice(-8), [...flags, 'archive']);
+    assert.deepEqual(plan.steps[1].args.slice(-7), flags);
+    await assert.rejects(planIosBuild(target, { variant: 'ios-simulator', scheme: 'Demo', authentication }, 'darwin'), /Simulator builds do not need/);
+    await assert.rejects(planIosBuild({ ...target, kind: 'Flutter' }, { variant: 'ios-archive', method: 'app-store', authentication }, 'darwin'), /flutter build ipa cannot pass an App Store Connect key/);
+  } finally { await f.dispose(); }
+});

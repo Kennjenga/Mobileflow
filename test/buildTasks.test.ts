@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import Module from 'node:module';
-import { mkdirSync, writeFileSync, chmodSync } from 'node:fs';
+import { mkdirSync, writeFileSync, chmodSync, readFileSync, existsSync } from 'node:fs';
 import { mkdtemp as createTempDirectory, realpath, mkdir, writeFile, chmod, rm, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -445,6 +445,38 @@ test('Check iOS signing reads App Store Connect with the stored key, reports pro
     assert.match(log,/App bundle ID: xyz\.kennbuilds\.app\n  development: no usable profile/);
     assert.ok(!log.includes('PRIVATE KEY')&&!auth.some(token=>log.includes(token.slice(7))),'neither the key nor the token is logged');
   } finally { inputs=[];controller.dispose(); await rm(root,{recursive:true,force:true}); }
+});
+test('automatic iOS signing needs a separate account-change consent and the key file exists only during the build', async () => {
+  const root = await mkdtemp(join(tmpdir(),'MobileFlow ios auto signing-'));
+  await mkdir(join(root,'Demo.xcworkspace'),{recursive:true});
+  const { privateKey } = generateKeyPairSync('ec',{namedCurve:'prime256v1',privateKeyEncoding:{type:'pkcs8',format:'pem'},publicKeyEncoding:{type:'spki',format:'pem'}});
+  const values=new Map<string,string>([['mobileflow.appStoreConnect.key.v1',JSON.stringify({issuerId:'57246542-96fe-1a63-e053-0824d011072a',keyId:'2X9R4HXF34',privateKey})]]);
+  const secrets={get:async(key:string)=>values.get(key),store:async(key:string,value:string)=>{values.set(key,value);},delete:async(key:string)=>{values.delete(key);}};
+  const processes={run:async()=>({stdout:Buffer.from('{"workspace":{"schemes":["Demo"]}}'),stderr:Buffer.alloc(0)})};
+  const lines:string[]=[];const controller=new ProjectBuildController({appendLine:(line:string)=>lines.push(line),show(){}} as any,undefined,{processes,secrets,platform:'darwin'});
+  selectedFolder=root;selectedFolders=undefined;approvals=[];afterApproval=undefined;vscode.workspace.isTrusted=true;vscode.env.remoteName=undefined;
+  projectPicker=items=>items.find(item=>item.label==='App Store'||item.label?.startsWith('Automatic signing'))??items[0];
+  const before=executions.length;const seen:{path:string;contents:string}[]=[];
+  try {
+    await controller.select();
+    approvals=[undefined];await controller.buildIos(undefined,'ios-archive');
+    assert.equal(executions.length,before,'declining account changes stops before the build confirmation');
+    assert.match(lastWarningDetail,/-allowProvisioningUpdates, Xcode may register .* create a signing certificate and add its private key to your login keychain/);
+
+    approvals=['Allow account changes',undefined];await controller.buildIos(undefined,'ios-archive');
+    assert.equal(executions.length,before);assert.match(lastWarningDetail,/-authenticationKeyPath <temporary key file>/);assert.match(lastWarningDetail,/You allowed Xcode to change your Apple Developer account/);
+
+    approvals=['Allow account changes','Build iOS'];autoExit=0;
+    beforeTaskExit=task=>{const args=(task.execution as any).args as string[];const path=args[args.indexOf('-authenticationKeyPath')+1];seen.push({path,contents:readFileSync(path,'utf8')});};
+    await controller.buildIos(undefined,'ios-archive');
+    assert.equal(executions.length,before+2);assert.equal(seen.length,2);
+    assert.equal(seen[0].path,seen[1].path);assert.match(seen[0].path,/AuthKey_2X9R4HXF34\.p8$/);assert.equal(seen[0].contents.trim(),privateKey.trim());
+    assert.ok(!existsSync(seen[0].path),'the temporary key file is deleted after the build');
+    assert.ok(!lines.join('\n').includes(privateKey.trim().split('\n')[1]),'key material is never logged');
+
+    autoExit=1;seen.length=0;approvals=['Allow account changes','Build iOS'];await controller.buildIos(undefined,'ios-archive');
+    assert.equal(seen.length,1);assert.ok(!existsSync(seen[0].path),'the key file is deleted when the build fails too');
+  } finally { projectPicker=undefined;beforeTaskExit=undefined;autoExit=null;approvals=[];approval=undefined;controller.dispose(); await rm(root,{recursive:true,force:true}); }
 });
 test('Update Google Play store listing sends nothing until confirmed, then updates text and images in one edit', async () => {
   const root = await mkdtemp(join(tmpdir(),'MobileFlow play listing-'));
