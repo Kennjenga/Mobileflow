@@ -12,7 +12,7 @@ import { BumpKind, bumpVersionName, planVersionBump, ReleaseRecord, reuseWarning
 import { CommandCancelled, ProcessExecutor, ProcessRunner } from '../utils/processRunner';
 import { ArtifactSignature, findSignatureTools, SignatureTools, signatureLabel, signatureReport, verifyArtifact } from './artifactSignature';
 import { Fetch } from '../publish/googleAuth';
-import { managePlayAccess, manageRollout, publishToPlay } from '../publish/playPublishFlow';
+import { managePlayAccess, manageRollout, publishToPlay, syncPlayListing } from '../publish/playPublishFlow';
 import { checkIosSigning, loadAscKey, manageAppStoreAccess, registerIosDevice } from '../publish/ascFlow';
 import { describeReleaseStep, ReleaseStep, runReleasePipeline, validateReleasePipeline } from '../workflows/releasePipeline';
 import { ACTIONS_SECRETS, detectPackageManager, findRepositoryRoot, renderActionsWorkflow } from '../workflows/actionsExport';
@@ -94,7 +94,7 @@ export class ProjectBuildController implements vscode.TreeDataProvider<BuildRow>
       ...(!entry.available ? [{label:'Folder unavailable; add its new location',icon:'info'}]
         : !entry.project ? (entry.ios ? [] : [{label:'Building requires an app project root',icon:'info'}])
         : [action(entry.project.needsAndroidSetup ? 'Prepare Android & build APK…' : 'Build APK · Debug', 'play', 'mobileflow.buildProject')]),
-      ...(entry.available && entry.project ? [action('Build APK · Release', 'package', 'mobileflow.buildReleaseApk'), action('Build AAB · Release (Google Play)', 'package', 'mobileflow.buildReleaseAab'), action('Bump version…', 'arrow-up', 'mobileflow.bumpVersion'), ...(this.secrets ? [action('Publish to Google Play…', 'cloud-upload', 'mobileflow.publishToPlay'), action('Manage Google Play rollout…', 'settings-gear', 'mobileflow.managePlayRollout')] : [])] : []),
+      ...(entry.available && entry.project ? [action('Build APK · Release', 'package', 'mobileflow.buildReleaseApk'), action('Build AAB · Release (Google Play)', 'package', 'mobileflow.buildReleaseAab'), action('Bump version…', 'arrow-up', 'mobileflow.bumpVersion'), ...(this.secrets ? [action('Publish to Google Play…', 'cloud-upload', 'mobileflow.publishToPlay'), action('Manage Google Play rollout…', 'settings-gear', 'mobileflow.managePlayRollout'), action('Update Google Play store listing…', 'repo-push', 'mobileflow.syncPlayListing')] : [])] : []),
       ...(entry.available && entry.project?.needsAndroidSetup ? [action('Prepare Expo Android project…', 'tools', 'mobileflow.prepareAndroidProject')] : []),
       ...(entry.available && entry.project?.kind === 'Expo' ? [action('Build with EAS profile…', 'cloud-upload', 'mobileflow.buildEasProfile'), action('Set up EAS build profiles…', 'settings-gear', 'mobileflow.setUpEasProfiles')] : []),
       ...(entry.available && entry.ios ? (this.platform === 'darwin'
@@ -639,6 +639,15 @@ export class ProjectBuildController implements vscode.TreeDataProvider<BuildRow>
     if (this.stopped) return;
     try { if (!this.secrets) throw new Error('Secure storage is unavailable.'); await manageAppStoreAccess(this.secrets, this.output); }
     catch (error) { this.report(error); }
+  }
+  /** Uploads store listing text and images from the fastlane supply layout after a confirmation. */
+  async syncPlayListing(target?: FolderTarget): Promise<void> {
+    await this.operate(target, async entry => {
+      if (!this.secrets) throw new Error('Secure storage is unavailable, so MobileFlow cannot keep Google Play credentials.');
+      const project = await detectBuildProject(entry.root); entry.project = project;
+      const result = await syncPlayListing({ project, secrets: this.secrets, output: this.output, fetch: this.fetchImpl });
+      if (result) entry.status = 'Google Play store listing updated';
+    }, 'Store listing update failed');
   }
   async managePlayAccess(): Promise<void> {
     if (this.stopped) return;

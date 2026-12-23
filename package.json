@@ -271,6 +271,12 @@
         "icon": "$(settings-gear)"
       },
       {
+        "command": "mobileflow.syncPlayListing",
+        "title": "Update Google Play Store Listing",
+        "category": "MobileFlow",
+        "icon": "$(repo-push)"
+      },
+      {
         "command": "mobileflow.runReleasePipeline",
         "title": "Run Release Pipeline",
         "category": "MobileFlow",
