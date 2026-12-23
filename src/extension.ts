@@ -147,6 +147,7 @@ export function activate(context: vscode.ExtensionContext): void {
   const monitor = new ConnectionMonitor(() => view.visible || emulatorView.visible || workflowView.visible || !!logs.serial || workflows.activeCount > 0, () => refreshDevices(false));
   context.subscriptions.push(output, logOutput, xtoolTransport, runner, manager, tree, view, emulatorTree, emulatorView, logs, monitor,
     manager.onChange(() => { if (logs.serial && logs.serial !== manager.activeDevice?.serial) logs.stop(); }),
+    vscode.commands.registerCommand('mobileflow.registerIosDevice', () => projectBuild.registerIosDevice(manager.devices.filter(device => device.platform === 'ios' && device.type === 'physical').map(device => ({ name: device.name, udid: device.serial })))),
     vscode.commands.registerCommand('mobileflow.refreshDevices', () => vscode.window.withProgress({ location: { viewId: 'mobileflow.devices' }, title: 'Refreshing devices' }, () => refresh(true))),
     vscode.commands.registerCommand('mobileflow.selectDevice', async (device?: Device) => {
       try {

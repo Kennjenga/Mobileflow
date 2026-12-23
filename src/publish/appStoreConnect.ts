@@ -151,3 +151,39 @@ export function signingReport(data: SigningData, appBundleId: string | undefined
   for (const name of data.truncated) issues.push({ severity: 'warning', message: `Only the first 2000 ${name} were read.` });
   return { lines, issues };
 }
+
+/** Apple device UDIDs: 40 hex characters (older devices) or 8-16 hex with a hyphen (iPhone XS and later). */
+export const validUdid = (value: string) => /^[0-9a-f]{40}$/i.test(value.trim()) || /^[0-9a-f]{8}-[0-9a-f]{16}$/i.test(value.trim()) ? undefined : 'Use the device UDID, such as ABCDEF01-0123456789ABCDEF.';
+export const validDeviceName = (value: string) => value.trim() && value.trim().length <= 50 ? undefined : 'Use a name of 1 to 50 characters.';
+
+async function send<T>(method: 'GET' | 'POST' | 'PATCH', path: string, key: AscKey, options: { fetch?: Fetch; signal?: AbortSignal }, body?: unknown): Promise<T> {
+  const response = await (options.fetch ?? fetch)(`${API}/${path}`, { method, signal: options.signal,
+    headers: { Authorization: `Bearer ${ascToken(key)}`, ...(body ? { 'Content-Type': 'application/json' } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) });
+  const parsed = await response.json().catch(() => ({})) as T & AppleErrors;
+  if (!response.ok) {
+    if (response.status === 409) throw new Error(`App Store Connect refused the device: ${parsed.errors?.[0]?.detail ?? 'conflict'}. Check that the UDID is correct and that the yearly device limit has not been reached.`);
+    throw ascError(response.status, parsed);
+  }
+  return parsed;
+}
+const toDevice = (item: Resource<{ name?: string; udid?: string; status?: string; deviceClass?: string }>): Device =>
+  ({ id: item.id, name: item.attributes?.name ?? item.id, udid: item.attributes?.udid ?? '', status: item.attributes?.status ?? 'UNKNOWN', ...(item.attributes?.deviceClass ? { deviceClass: item.attributes.deviceClass } : {}) });
+
+/** The registered device with this UDID, if any. Read-only. */
+export async function findDevice(key: AscKey, udid: string, options: { fetch?: Fetch; signal?: AbortSignal } = {}): Promise<Device | undefined> {
+  const body = await send<Page<{ name?: string; udid?: string; status?: string }>>('GET', `devices?filter[udid]=${encodeURIComponent(udid.trim())}&limit=10`, key, options);
+  const match = (body.data ?? []).find(item => item.attributes?.udid?.toLowerCase() === udid.trim().toLowerCase());
+  return match && toDevice(match);
+}
+/** Registers an iOS device. Each registration uses one of the account's yearly device slots. */
+export async function registerDevice(key: AscKey, device: { name: string; udid: string }, options: { fetch?: Fetch; signal?: AbortSignal } = {}): Promise<Device> {
+  const body = await send<{ data: Resource<{ name?: string; udid?: string; status?: string }> }>('POST', 'devices', key, options,
+    { data: { type: 'devices', attributes: { name: device.name.trim(), platform: 'IOS', udid: device.udid.trim() } } });
+  return toDevice(body.data);
+}
+/** Re-enables a disabled device. */
+export async function enableDevice(key: AscKey, id: string, options: { fetch?: Fetch; signal?: AbortSignal } = {}): Promise<Device> {
+  const body = await send<{ data: Resource<{ name?: string; udid?: string; status?: string }> }>('PATCH', `devices/${encodeURIComponent(id)}`, key, options,
+    { data: { type: 'devices', id, attributes: { status: 'ENABLED' } } });
+  return toDevice(body.data);
+}
