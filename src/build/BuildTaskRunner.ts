@@ -2,6 +2,8 @@ import * as vscode from 'vscode';
 import { BuildPlan } from './projectBuild';
 import { CommandCancelled } from '../utils/processRunner';
 
+/** What a build task needs; Android BuildPlans and iOS plans both fit. */
+export type TaskPlan = Pick<BuildPlan, 'directory' | 'command' | 'args' | 'env' | 'shell' | 'label'> & { kind: string };
 /** VS Code owns the build terminal and process tree. Only this run's task is terminated. */
 export class BuildTaskRunner implements vscode.Disposable {
   private execution?: vscode.TaskExecution;
@@ -10,7 +12,7 @@ export class BuildTaskRunner implements vscode.Disposable {
   private disposed = false;
   cancel(): void { this.cancelled = true; this.execution?.terminate(); }
   dispose(): void { this.disposed = true; this.cancel(); }
-  async run(plan: BuildPlan): Promise<void> {
+  async run(plan: TaskPlan): Promise<void> {
     if (this.active) throw new Error('A project build is already running.');
     if (this.disposed) throw new Error('MobileFlow has stopped.');
     this.active = true; this.cancelled = false;

@@ -49,6 +49,8 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand('mobileflow.prepareAndroidProject', (folder) => projectBuild.prepareAndroid(folder)),
     vscode.commands.registerCommand('mobileflow.buildReleaseApk', (folder) => projectBuild.build(folder, 'release-apk')),
     vscode.commands.registerCommand('mobileflow.buildReleaseAab', (folder) => projectBuild.build(folder, 'release-aab')),
+    vscode.commands.registerCommand('mobileflow.buildIosSimulator', (folder) => projectBuild.buildIos(folder, 'ios-simulator')),
+    vscode.commands.registerCommand('mobileflow.buildIosArchive', (folder) => projectBuild.buildIos(folder, 'ios-archive')),
     vscode.commands.registerCommand('mobileflow.buildProject', (folder) => projectBuild.build(folder)),
     vscode.commands.registerCommand('mobileflow.buildEasProfile', (folder) => projectBuild.buildEasProfile(folder)),
     vscode.commands.registerCommand('mobileflow.setUpEasProfiles', (folder) => projectBuild.setUpEasProfiles(folder)),

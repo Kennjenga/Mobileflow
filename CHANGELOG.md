@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- iOS builds on macOS (#13): **Build iOS · Simulator** and **Build iOS · Archive and IPA…** for Xcode projects and workspaces, Flutter, React Native and Expo apps with `ios/`, and Simulator builds of Swift packages. Schemes come from `xcodebuild -list`, archives are exported with a development, ad hoc or App Store `ExportOptions.plist` (or the project's own), `pod install` runs only after its own confirmation, and `.app`, `.xcarchive` and `.ipa` outputs are listed. On Windows and Linux the tree says native builds need macOS and Expo apps can use EAS. Not yet qualified on a real Mac.
 - Expo EAS build profiles: choose development clients, internal previews, production or custom profiles for Android and iOS cloud builds. Create a new `eas.json` without overwriting existing configuration, resolve inherited settings, check development-client prerequisites, and confirm before uploading source. Uses an installed EAS CLI, waits for completion, and freezes signing credentials; remote builds may continue after local cancellation. Real EAS account-backed builds remain unqualified.
 - Updated packaging-tool authentication dependencies to clear the high-severity MSAL advisory.
 

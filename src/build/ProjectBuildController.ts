@@ -4,6 +4,7 @@ import { homedir } from 'node:os';
 import { mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
 import { BuildPlan, BuildVariant, BuildProject, detectBuildProject, findBuildApks, planBuild, planExpoAndroidSetup, planFlutterGradleRelease } from './projectBuild';
 import { BuildTaskRunner } from './BuildTaskRunner';
+import { detectIosTarget, EXPORT_METHODS, ExportMethod, findIosOutputs, IOS_NEEDS_MAC, IosTarget, IosVariant, listSchemes, planIosBuild, planPodInstall } from './iosBuild';
 import { createEasProfiles, easProfileDescription, planEasBuild, readEasProfiles, requireEasProject } from './easBuild';
 import { inspectReleaseSetup, releaseReport, releaseSummary, ReleaseSetup } from './releaseSetup';
 import { BumpKind, bumpVersionName, planVersionBump, ReleaseRecord, reuseWarning, VersionBumpPlan } from './versionBump';
@@ -29,7 +30,7 @@ export interface ReleasePipelineOutcome {
 }
 /** Only non-secret fields reach the tree. */
 const summarize = (profile?: SigningProfile): UploadKeySummary | undefined => profile && { alias: profile.alias, sha256: profile.sha256, storeFile: profile.storeFile };
-interface FolderEntry { root: string; project?: BuildProject; release?: ReleaseSetup; uploadKey?: UploadKeySummary; signatures?: Record<string, ArtifactSignature>; status: string; artifacts: string[]; available: boolean }
+interface FolderEntry { root: string; project?: BuildProject; ios?: IosTarget; release?: ReleaseSetup; uploadKey?: UploadKeySummary; signatures?: Record<string, ArtifactSignature>; status: string; artifacts: string[]; available: boolean }
 export interface ProjectFolderStore { get(): unknown; set(folders: string[]): PromiseLike<void> }
 export interface ReleaseHistoryStore { get(): unknown; set(history: Record<string, ReleaseRecord>): PromiseLike<void> }
 /** Optional services; tests replace processes, tools and network access. */
@@ -40,6 +41,8 @@ export interface ProjectBuildOptions {
   history?: ReleaseHistoryStore;
   secrets?: SecretStore;
   fetch?: Fetch;
+  /** The host OS; tests use it to plan macOS-only iOS builds anywhere. */
+  platform?: NodeJS.Platform;
 }
 type FolderTarget = vscode.Uri | BuildRow;
 export class ProjectBuildController implements vscode.TreeDataProvider<BuildRow>, vscode.Disposable {
@@ -59,13 +62,14 @@ export class ProjectBuildController implements vscode.TreeDataProvider<BuildRow>
   private readonly secrets?: SecretStore;
   private readonly fetchImpl?: Fetch;
   private readonly easPlanner: typeof planEasBuild;
+  private readonly platform: NodeJS.Platform;
   constructor(private readonly output: vscode.OutputChannel, private readonly store?: ProjectFolderStore, options: ProjectBuildOptions = {}) {
     this.ownsProcesses = !options.processes; this.processes = options.processes ?? new ProcessRunner();
-    this.findTools = options.findTools ?? findSignatureTools; this.history = options.history; this.secrets = options.secrets; this.fetchImpl = options.fetch; this.easPlanner = options.planEas ?? planEasBuild;
+    this.findTools = options.findTools ?? findSignatureTools; this.history = options.history; this.secrets = options.secrets; this.fetchImpl = options.fetch; this.easPlanner = options.planEas ?? planEasBuild; this.platform = options.platform ?? process.platform;
   }
   private key(root: string): string { return process.platform === 'win32' ? root.toLowerCase() : root; }
   getChildren(parent?: BuildRow): BuildRow[] {
-    if (!parent) return [...this.folders.values()].map(entry => ({ label: basename(entry.root), description: `${entry.project?.kind ?? 'APK folder'} · ${entry.status}`, icon: 'folder', folder: entry.root, projectNode: true }));
+    if (!parent) return [...this.folders.values()].map(entry => ({ label: basename(entry.root), description: `${entry.project?.kind ?? entry.ios?.kind ?? 'APK folder'} · ${entry.status}`, icon: 'folder', folder: entry.root, projectNode: true }));
     if (!parent.projectNode || !parent.folder) return [];
     const entry = this.folders.get(this.key(parent.folder)); if (!entry) return [];
     const target = vscode.Uri.file(entry.root);
@@ -83,11 +87,14 @@ export class ProjectBuildController implements vscode.TreeDataProvider<BuildRow>
       ...(entry.available ? [action('Install APK from this folder…', 'package', 'mobileflow.installApkFromFolder')] : []),
       action('Install APK from another folder…', 'folder-opened', 'mobileflow.installApkFromFolder', []),
       ...(!entry.available ? [{label:'Folder unavailable; add its new location',icon:'info'}]
-        : !entry.project ? [{label:'Building requires an app project root',icon:'info'}]
+        : !entry.project ? (entry.ios ? [] : [{label:'Building requires an app project root',icon:'info'}])
         : [action(entry.project.needsAndroidSetup ? 'Prepare Android & build APK…' : 'Build APK · Debug', 'play', 'mobileflow.buildProject')]),
       ...(entry.available && entry.project ? [action('Build APK · Release', 'package', 'mobileflow.buildReleaseApk'), action('Build AAB · Release (Google Play)', 'package', 'mobileflow.buildReleaseAab'), action('Bump version…', 'arrow-up', 'mobileflow.bumpVersion'), ...(this.secrets ? [action('Publish to Google Play…', 'cloud-upload', 'mobileflow.publishToPlay'), action('Manage Google Play rollout…', 'settings-gear', 'mobileflow.managePlayRollout')] : [])] : []),
       ...(entry.available && entry.project?.needsAndroidSetup ? [action('Prepare Expo Android project…', 'tools', 'mobileflow.prepareAndroidProject')] : []),
       ...(entry.available && entry.project?.kind === 'Expo' ? [action('Build with EAS profile…', 'cloud-upload', 'mobileflow.buildEasProfile'), action('Set up EAS build profiles…', 'settings-gear', 'mobileflow.setUpEasProfiles')] : []),
+      ...(entry.available && entry.ios ? (this.platform === 'darwin'
+        ? [action('Build iOS · Simulator', 'device-mobile', 'mobileflow.buildIosSimulator'), ...(entry.ios.kind !== 'Swift package' ? [action('Build iOS · Archive and IPA…', 'package', 'mobileflow.buildIosArchive')] : [])]
+        : [{ label: 'iOS builds need macOS with Xcode', icon: 'info', folder: entry.root }]) : []),
       ...entry.artifacts.map(file => {
         const signature = entry.signatures?.[file];
         return { ...action(basename(file), signature && signature.status !== 'release' ? 'warning' : 'package', 'mobileflow.revealBuildArtifact', [file]), description: signature ? signatureLabel(signature) : undefined };
@@ -119,8 +126,10 @@ export class ProjectBuildController implements vscode.TreeDataProvider<BuildRow>
     catch { return entry; }
     try { entry.project = await detectBuildProject(entry.root); }
     catch (error) { this.output.appendLine(`Build detection for ${entry.root}: ${error instanceof Error ? error.message : String(error)}\nExisting APK installation is still available.`); }
+    try { entry.ios = await detectIosTarget(entry.root); }
+    catch (error) { this.output.appendLine(`iOS detection for ${entry.root}: ${error instanceof Error ? error.message : String(error)}`); }
     if (entry.project) { entry.release = await this.inspectRelease(entry.project); entry.uploadKey = summarize(await this.signingProfile(entry.root)); }
-    entry.status = entry.project?.needsAndroidSetup ? 'Android setup required' : entry.project ? 'Ready to build or install' : 'Ready to find and install existing APKs';
+    entry.status = entry.project?.needsAndroidSetup ? 'Android setup required' : entry.project || entry.ios ? 'Ready to build or install' : 'Ready to find and install existing APKs';
     return entry;
   }
   private async persist(): Promise<void> { await this.store?.set([...this.folders.values()].map(entry => entry.root)); }
@@ -241,6 +250,66 @@ export class ProjectBuildController implements vscode.TreeDataProvider<BuildRow>
       entry.status = `EAS ${choice.profile.name} · ${platform.label} succeeded`;
       void vscode.window.showInformationMessage(`EAS ${choice.profile.name} build completed for ${platform.label}. Open its artifact link in the build terminal.${choice.profile[platform.value].developmentClient ? ' Start Metro separately to use this development client.' : ''} No store submission was performed.`);
     }, 'EAS build failed', 'EAS task stopped; check cloud build status');
+  }
+  /**
+   * Builds an iOS Simulator app, or an archive exported to an IPA, on macOS. pod install runs only after its own
+   * confirmation; the build runs only after a confirmation that lists every command.
+   */
+  async buildIos(target?: FolderTarget, variant: IosVariant = 'ios-simulator'): Promise<void> {
+    await this.operate(target, async entry => {
+      let ios = await detectIosTarget(entry.root);
+      if (!ios) throw new Error('No iOS app was found in this folder. Choose an Xcode project or workspace folder, a Swift package, or a Flutter, React Native or Expo app with an ios/ folder. Expo apps without ios/ can use Build with EAS profile.');
+      entry.ios = ios;
+      if (this.platform !== 'darwin') throw new Error(IOS_NEEDS_MAC);
+      if (ios.podfile && !ios.podsReady && ios.kind !== 'Flutter') {
+        const pod = await planPodInstall(ios, this.platform);
+        const decision = await vscode.window.showWarningMessage('Install CocoaPods dependencies first?', { modal: true,
+          detail: `Project: ${ios.root}\nWorking folder: ${pod.directory}\nCommand: ${[pod.command, ...pod.args].join(' ')}\n\nPods/ is missing or does not match Podfile.lock. pod install runs the Podfile and podspecs, downloads pods, and writes Pods/ and the Xcode workspace. Nothing is built yet.` }, 'Run pod install');
+        if (decision !== 'Run pod install' || this.stopped || this.cancelled) return;
+        this.requireLocalTrust(); entry.status = 'Installing pods…'; this.changed.fire();
+        this.output.appendLine(`\n${new Date().toISOString()}: pod install for ${ios.root}\nOutput: MobileFlow task terminal.`);
+        await this.runner.run(pod); if (this.stopped || this.cancelled) return;
+        ios = await detectIosTarget(entry.root);
+        if (!ios || (ios.podfile && !ios.podsReady)) throw new Error('pod install finished, but Pods/Manifest.lock still does not match Podfile.lock. See the build terminal.');
+        entry.ios = ios;
+      }
+      entry.status = 'Reading schemes…'; this.changed.fire();
+      const { schemes, configurations } = await listSchemes(ios, this.processes);
+      if (this.stopped || this.cancelled) return;
+      const flutter = ios.kind === 'Flutter', simulator = variant === 'ios-simulator', preferred = simulator ? 'Debug' : 'Release';
+      const scheme = flutter ? undefined : schemes.length === 1 ? schemes[0] : (await vscode.window.showQuickPick(schemes.map(label => ({ label })), { placeHolder: 'Choose the scheme to build' }))?.label;
+      if (!flutter && !scheme || this.stopped || this.cancelled) return;
+      const ordered = [...configurations.filter(name => name === preferred), ...configurations.filter(name => name !== preferred)];
+      const configuration = flutter ? undefined : ordered.length === 1 ? ordered[0] : (await vscode.window.showQuickPick(ordered.map(label => ({ label })), { placeHolder: 'Choose the build configuration' }))?.label;
+      if (!flutter && !configuration || this.stopped || this.cancelled) return;
+      let method: ExportMethod | undefined;
+      if (!simulator) {
+        method = (await vscode.window.showQuickPick(EXPORT_METHODS.map(option => ({ label: option.label, detail: option.detail, method: option.method })), { placeHolder: 'Choose how to export the IPA' }))?.method;
+        if (!method || this.stopped || this.cancelled) return;
+      }
+      const plan = await planIosBuild(ios, { variant, scheme, configuration, method }, this.platform);
+      const commands = plan.steps.map(step => [step.command, ...step.args].join(' '));
+      const what = simulator ? 'Simulator app' : 'archive and IPA';
+      const detail = `Project: ${ios.root}\nWorking folder: ${plan.steps[0].directory}\n${scheme ? `Scheme: ${scheme} (${plan.choice.configuration})\n` : ''}${method ? `Export: ${method}${plan.projectExportOptions ? `, using ${plan.projectExportOptions}` : ''}\n` : ''}Commands:\n${commands.join('\n')}\n\n`
+        + `Only continue if you trust this folder and its build scripts. The build executes project and dependency code, including build phases and package plugins, writes build outputs and may download Swift packages${flutter && ios.podfile ? '. Flutter runs pod install itself when needed' : ''}. `
+        + (simulator ? 'Simulator apps are not signed for devices. MobileFlow does not boot a Simulator or install the app.'
+          : 'Signing uses the project\'s settings and the certificates and provisioning profiles already on this Mac. MobileFlow does not create or change certificates or profiles, and nothing is uploaded to App Store Connect.');
+      const decision = await vscode.window.showWarningMessage(`Build ${ios.kind} iOS ${what}?`, { modal: true, detail }, 'Build iOS');
+      if (decision !== 'Build iOS' || this.stopped || this.cancelled) return;
+      this.requireLocalTrust(); entry.artifacts = []; entry.signatures = undefined;
+      if (plan.exportOptions) { await mkdir(dirname(plan.exportOptions.file), { recursive: true }); await writeFile(plan.exportOptions.file, plan.exportOptions.contents); }
+      this.output.appendLine(`\n${new Date().toISOString()}: ${ios.kind} iOS ${what} build\nProject: ${ios.root}\n${commands.join('\n')}\nCompiler output: MobileFlow task terminal.`);
+      for (const step of plan.steps) {
+        entry.status = `${step.label.slice(step.label.indexOf(': ') + 2)}…`; this.changed.fire();
+        await this.runner.run(step); if (this.stopped || this.cancelled) return;
+      }
+      entry.artifacts = await findIosOutputs(ios, variant); if (this.stopped || this.cancelled) return;
+      entry.status = entry.artifacts.length ? 'iOS build succeeded' : 'iOS build succeeded · locate output in terminal';
+      this.output.appendLine(`Build exited successfully.${entry.artifacts.length ? `\niOS outputs:\n${entry.artifacts.join('\n')}` : '\nNo output was found in the conventional folders. Check the task terminal.'}`);
+      const first = entry.artifacts[0];
+      void vscode.window.showInformationMessage(`iOS ${what} build succeeded.${first ? ` ${entry.artifacts.length} output(s) found.` : ' Check the task terminal for its location.'}`, ...(first ? ['Show output'] : []))
+        .then(choice => { if (choice === 'Show output' && first && !this.stopped) void this.reveal(first); });
+    }, 'iOS build failed');
   }
   /** Every check and the confirmation text for a build, without asking anything or running anything. */
   private async prepareBuild(entry: FolderEntry, project: BuildProject, variant: BuildVariant): Promise<PreparedBuild> {

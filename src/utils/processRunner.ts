@@ -3,7 +3,7 @@ import { join } from 'node:path';
 
 export interface ProcessResult { stdout: Buffer; stderr: Buffer }
 /** `env` adds variables for this process only; use it to pass secrets instead of command-line arguments. */
-export interface RunOptions { timeoutMs?: number; maxBuffer?: number; signal?: AbortSignal; env?: Record<string, string> }
+export interface RunOptions { timeoutMs?: number; maxBuffer?: number; signal?: AbortSignal; env?: Record<string, string>; cwd?: string }
 export class CommandCancelled extends Error {
   constructor() { super('Command cancelled.'); this.name = 'CommandCancelled'; }
 }
@@ -40,7 +40,7 @@ export class ProcessRunner implements ProcessExecutor {
     return new Promise((resolve, reject) => {
       const timeoutMs = options.timeoutMs ?? 15_000;
       const child = execFile(file, [...args], {
-        encoding: 'buffer', shell: false, windowsHide: true, ...(options.env ? { env: { ...process.env, ...options.env } } : {}),
+        encoding: 'buffer', shell: false, windowsHide: true, ...(options.env ? { env: { ...process.env, ...options.env } } : {}), ...(options.cwd ? { cwd: options.cwd } : {}),
         timeout: timeoutMs, maxBuffer: options.maxBuffer ?? 16 * 1024 * 1024, signal: options.signal
       }, (error, stdout, stderr) => {
         this.children.delete(child);
