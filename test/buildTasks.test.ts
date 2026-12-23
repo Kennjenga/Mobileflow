@@ -334,7 +334,7 @@ test('Publish to Google Play makes no request before the final confirmation and 
     await controller.select();
     assert.ok(allRows(controller).some(row=>row.label==='Publish to Google Play…'&&row.command?.command==='mobileflow.publishToPlay'));
     inputs=['xyz.kennbuilds.app','Bug fixes'];approval=undefined;await controller.publishToPlay();
-    assert.deepEqual(requests,[]);assert.match(lastWarningDetail,/App: xyz\.kennbuilds\.app\nTrack: internal\nRelease: available to testers\nversionCode: 46/);
+    assert.equal(requests.length,0);assert.match(lastWarningDetail,/App: xyz\.kennbuilds\.app\nTrack: internal\nRelease: available to testers\nversionCode: 46/);
     assert.match(lastWarningDetail,/Signature: SHA-256 ED:E5:B4:99/);assert.match(lastWarningDetail,/Service account: publisher@demo\.iam\.gserviceaccount\.com/);
 
     inputs=['xyz.kennbuilds.app','Bug fixes'];approval='Publish to Google Play';await controller.publishToPlay();
@@ -418,6 +418,39 @@ test('iOS archive builds list schemes, confirm every command, then archive and e
     assert.ok(!allRows(other).some(row=>row.command?.command==='mobileflow.buildIosSimulator'));
     const count=executions.length;await other.buildIos(undefined,'ios-simulator');assert.equal(executions.length,count);assert.match(errors.at(-1)!,/need macOS with Xcode/);
   } finally { projectPicker=undefined;beforeTaskExit=undefined;autoExit=null;approval=undefined;controller.dispose();other.dispose(); await rm(root,{recursive:true,force:true}); }
+});
+test('Update Google Play store listing sends nothing until confirmed, then updates text and images in one edit', async () => {
+  const root = await mkdtemp(join(tmpdir(),'MobileFlow play listing-'));
+  await mkdir(join(root,'app'),{recursive:true});
+  await writeFile(join(root,'settings.gradle'),'');await writeFile(join(root,'gradlew'),'#!/bin/sh\nexit 0');await chmod(join(root,'gradlew'),0o755);await writeFile(join(root,'gradlew.bat'),'@exit /b 0');
+  await writeFile(join(root,'app/build.gradle'),'plugins { id "com.android.application" }\nandroid { defaultConfig { applicationId "xyz.kennbuilds.app"; versionCode 46 } }');
+  const listing=join(root,'fastlane/metadata/android/en-US');await mkdir(join(listing,'images/phoneScreenshots'),{recursive:true});
+  await writeFile(join(listing,'title.txt'),'MobileFlow Demo');await writeFile(join(listing,'images/phoneScreenshots/1.png'),'PNG');
+  const { privateKey } = generateKeyPairSync('rsa',{modulusLength:2048,privateKeyEncoding:{type:'pkcs8',format:'pem'},publicKeyEncoding:{type:'spki',format:'pem'}});
+  const values=new Map<string,string>([['mobileflow.play.serviceAccount.v1',JSON.stringify({type:'service_account',client_email:'publisher@demo.iam.gserviceaccount.com',private_key:privateKey})]]);
+  const secrets={get:async(key:string)=>values.get(key),store:async(key:string,value:string)=>{values.set(key,value);},delete:async(key:string)=>{values.delete(key);}};
+  const requests:string[]=[];const app='https://androidpublisher.googleapis.com/androidpublisher/v3/applications/xyz.kennbuilds.app';const upload='https://androidpublisher.googleapis.com/upload/androidpublisher/v3/applications/xyz.kennbuilds.app';
+  const google=(async(url:string,init:any={})=>{
+    const method=init.method ?? 'GET';requests.push(`${method} ${url.replace(upload,'UPLOAD').replace(app,'')}`);const json=(value:unknown)=>new Response(JSON.stringify(value),{status:200});
+    if(url.startsWith('https://oauth2.googleapis.com/'))return json({access_token:'ya29.listing-token'});
+    if(url.endsWith('/edits'))return json({id:'e1'});
+    if(url.endsWith('/edits/e1/listings'))return json({listings:[]});
+    return json({});
+  }) as unknown as typeof fetch;
+  const lines:string[]=[];const controller=new ProjectBuildController({appendLine:(line:string)=>lines.push(line),show(){}} as any,undefined,{secrets,fetch:google});
+  selectedFolder=root;selectedFolders=undefined;approvals=[];afterApproval=undefined;vscode.workspace.isTrusted=true;vscode.env.remoteName=undefined;
+  try {
+    await controller.select();
+    assert.ok(allRows(controller).some(row=>row.label==='Update Google Play store listing...'.replace('...','\u2026')&&row.command?.command==='mobileflow.syncPlayListing'));
+    inputs=['xyz.kennbuilds.app'];approval=undefined;await controller.syncPlayListing();
+    assert.match(lastWarningDetail,/App: xyz\.kennbuilds\.app\nen-US: title; 1 phoneScreenshots\nService account: publisher@demo/);
+    assert.equal(requests.length,0);
+
+    inputs=['xyz.kennbuilds.app'];approval='Update store listing';await controller.syncPlayListing();
+    assert.deepEqual(requests.filter(request=>!request.includes('oauth2')),['POST /edits','GET /edits/e1/listings','PUT /edits/e1/listings/en-US','DELETE /edits/e1/listings/en-US/phoneScreenshots','POST UPLOAD/edits/e1/listings/en-US/phoneScreenshots?uploadType=media','POST /edits/e1:commit']);
+    assert.ok(allRows(controller).some(row=>row.label==='Google Play store listing updated'));
+    assert.match(lines.join('\n'),/1 text update\(s\), 1 image\(s\) uploaded/);assert.ok(!lines.join('\n').includes('ya29.listing-token'));
+  } finally { projectPicker=undefined;inputs=[];approval=undefined;controller.dispose(); await rm(root,{recursive:true,force:true}); }
 });
 test('a release pipeline confirms once, then bumps, builds and verifies; a debug-signed output fails it', async () => {
   const { builtinReleasePipelines } = require('../src/workflows/releasePipeline') as typeof import('../src/workflows/releasePipeline');
