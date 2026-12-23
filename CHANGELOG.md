@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Google Play store listing (#12, not yet verified against Play): **Update Google Play store listing…** uploads title, short and full description, video URL, icon, feature graphic, TV banner and screenshots from the fastlane *supply* layout in `fastlane/metadata/android/<language>/`. Text and image limits are checked before any request, fields missing locally keep their Play Console value, only image types present locally are replaced, and everything runs in one edit after a confirmation that lists each language.
+
 - Expo EAS build profiles: choose development clients, internal previews, production or custom profiles for Android and iOS cloud builds. Create a new `eas.json` without overwriting existing configuration, resolve inherited settings, check development-client prerequisites, and confirm before uploading source. Uses an installed EAS CLI, waits for completion, and freezes signing credentials; remote builds may continue after local cancellation. Real EAS account-backed builds remain unqualified.
 - Updated packaging-tool authentication dependencies to clear the high-severity MSAL advisory.
 
