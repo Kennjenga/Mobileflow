@@ -2,6 +2,7 @@ import { access, readdir, readFile, realpath, stat } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { delimiter, isAbsolute, join } from 'node:path';
 import { ProcessExecutor } from '../utils/processRunner';
+import type { ManualSigning } from './iosSigning';
 
 export type IosKind = 'Xcode' | 'Swift package' | 'Flutter' | 'React Native' | 'Expo';
 export type IosVariant = 'ios-simulator' | 'ios-archive';
@@ -14,7 +15,7 @@ export interface IosSchemes { schemes: string[]; configurations: string[] }
 export interface IosPlan { directory: string; command: string; args: string[]; shell: false; label: string; kind: string }
 /** An App Store Connect key file that lets Xcode manage signing in the developer account (-allowProvisioningUpdates). */
 export interface XcodeAuthentication { keyPath: string; keyId: string; issuerId: string }
-export interface IosBuildChoice { variant: IosVariant; scheme?: string; configuration?: string; method?: ExportMethod; authentication?: XcodeAuthentication }
+export interface IosBuildChoice { variant: IosVariant; scheme?: string; configuration?: string; method?: ExportMethod; authentication?: XcodeAuthentication; manual?: ManualSigning }
 export interface IosBuildPlan {
   target: IosTarget; choice: IosBuildChoice; steps: IosPlan[];
   /** ExportOptions.plist MobileFlow writes before exporting; absent when the project provides its own. */
@@ -108,9 +109,14 @@ async function onPath(executable: string, env: NodeJS.ProcessEnv): Promise<strin
     try { await access(file, constants.X_OK); if (await isFile(file)) return file; } catch { /* keep looking */ }
   }
 }
-export function renderExportOptions(method: ExportMethod): string {
+const xml = (value: string) => value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+export function renderExportOptions(method: ExportMethod, manual?: ManualSigning): string {
+  const signing = manual
+    ? `  <key>signingStyle</key>\n  <string>manual</string>\n  <key>teamID</key>\n  <string>${xml(manual.teamId)}</string>\n  <key>signingCertificate</key>\n  <string>${xml(manual.identity)}</string>\n`
+      + `  <key>provisioningProfiles</key>\n  <dict>\n    <key>${xml(manual.bundleId)}</key>\n    <string>${xml(manual.profileUuid)}</string>\n  </dict>\n`
+    : `  <key>signingStyle</key>\n  <string>automatic</string>\n`;
   return `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0">\n<dict>\n`
-    + `  <key>method</key>\n  <string>${method}</string>\n  <key>signingStyle</key>\n  <string>automatic</string>\n  <key>destination</key>\n  <string>export</string>\n</dict>\n</plist>\n`;
+    + `  <key>method</key>\n  <string>${method}</string>\n${signing}  <key>destination</key>\n  <string>export</string>\n</dict>\n</plist>\n`;
 }
 /** Where MobileFlow points xcodebuild's derived data, so outputs are easy to find and stay inside the project. */
 export const derivedData = (target: IosTarget) => join(target.directory, 'build', 'mobileflow-ios');
@@ -133,11 +139,13 @@ export async function planIosBuild(target: IosTarget, choice: IosBuildChoice, pl
   if (target.podfile && !target.podsReady && target.kind !== 'Flutter') throw new Error('CocoaPods are not installed or are out of date. Run pod install first.');
   const simulator = choice.variant === 'ios-simulator';
   if (!simulator && !choice.method) throw new Error('Choose how to export the IPA: development, ad hoc or App Store.');
-  const projectExportOptions = !simulator && await isFile(join(target.directory, 'ExportOptions.plist')) ? join(target.directory, 'ExportOptions.plist') : undefined;
+  const projectExportOptions = !simulator && !choice.manual && await isFile(join(target.directory, 'ExportOptions.plist')) ? join(target.directory, 'ExportOptions.plist') : undefined;
   const label = `${target.kind}: iOS ${simulator ? 'Simulator app' : 'archive and IPA'}`;
 
   if (choice.authentication && simulator) throw new Error('Simulator builds do not need App Store Connect signing.');
   if (choice.authentication && target.kind === 'Flutter') throw new Error('flutter build ipa cannot pass an App Store Connect key to Xcode. Sign in to your Apple account in Xcode instead, or open ios/Runner.xcworkspace and archive it as an Xcode project.');
+  if (choice.manual && (simulator || target.kind === 'Flutter' || target.kind === 'Swift package')) throw new Error(simulator ? 'Simulator builds do not need a signing profile.' : 'Manual signing from MobileFlow is available for Xcode, React Native and Expo archives. For Flutter, set the profile in ios/Runner.xcworkspace or add an ExportOptions.plist to ios/.');
+  if (choice.manual && choice.authentication) throw new Error('Choose either manual signing or automatic signing with the App Store Connect key.');
   const auth = choice.authentication ? ['-allowProvisioningUpdates', '-authenticationKeyPath', choice.authentication.keyPath, '-authenticationKeyID', choice.authentication.keyId, '-authenticationKeyIssuerID', choice.authentication.issuerId] : [];
   if (target.kind === 'Flutter') {
     if (!await isFile(join(target.root, '.dart_tool', 'package_config.json'))) throw new Error('Flutter dependencies are not prepared. Run flutter pub get in this project, then build again.');
@@ -157,11 +165,13 @@ export async function planIosBuild(target: IosTarget, choice: IosBuildChoice, pl
     return { target, choice: { ...choice, configuration }, steps: [{ directory: target.directory, command: XCODEBUILD, args, shell: false, label, kind: target.kind }] };
   }
   const archive = join(derived, 'Archives', `${choice.scheme}.xcarchive`);
-  const exportOptions = projectExportOptions ? undefined : { file: join(derived, `ExportOptions-${choice.method}.plist`), contents: renderExportOptions(choice.method!) };
+  // Build settings apply to every target in the scheme, so apps with extensions need their own ExportOptions.plist instead.
+  const manual = choice.manual ? ['CODE_SIGN_STYLE=Manual', `DEVELOPMENT_TEAM=${choice.manual.teamId}`, `CODE_SIGN_IDENTITY=${choice.manual.identity}`, `PROVISIONING_PROFILE_SPECIFIER=${choice.manual.profileUuid}`] : [];
+  const exportOptions = projectExportOptions ? undefined : { file: join(derived, `ExportOptions-${choice.method}.plist`), contents: renderExportOptions(choice.method!, choice.manual) };
   return {
     target, choice: { ...choice, configuration }, ...(exportOptions ? { exportOptions } : {}), ...(projectExportOptions ? { projectExportOptions } : {}),
     steps: [
-      { directory: target.directory, command: XCODEBUILD, args: [...common, '-destination', 'generic/platform=iOS', '-derivedDataPath', derived, '-archivePath', archive, ...auth, 'archive'], shell: false, label: `${target.kind}: iOS archive`, kind: target.kind },
+      { directory: target.directory, command: XCODEBUILD, args: [...common, '-destination', 'generic/platform=iOS', '-derivedDataPath', derived, '-archivePath', archive, ...auth, ...manual, 'archive'], shell: false, label: `${target.kind}: iOS archive`, kind: target.kind },
       { directory: target.directory, command: XCODEBUILD, args: ['-exportArchive', '-archivePath', archive, '-exportPath', join(derived, 'Export', choice.method!), '-exportOptionsPlist', projectExportOptions ?? exportOptions!.file, ...auth], shell: false, label: `${target.kind}: export IPA`, kind: target.kind }
     ]
   };

@@ -4,6 +4,7 @@ import { homedir, tmpdir } from 'node:os';
 import { mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { BuildPlan, BuildVariant, BuildProject, detectBuildProject, findBuildApks, planBuild, planExpoAndroidSetup, planFlutterGradleRelease } from './projectBuild';
 import { BuildTaskRunner } from './BuildTaskRunner';
+import { ManualSigning, profileFolders, readLocalSigning, usableProfiles } from './iosSigning';
 import { detectIosBundleIds, detectIosTarget, EXPORT_METHODS, ExportMethod, findIosOutputs, IOS_NEEDS_MAC, IosTarget, IosVariant, listSchemes, planIosBuild, planPodInstall } from './iosBuild';
 import { createEasProfiles, easProfileDescription, planEasBuild, readEasProfiles, requireEasProject } from './easBuild';
 import { inspectReleaseSetup, releaseReport, releaseSummary, ReleaseSetup } from './releaseSetup';
@@ -44,6 +45,8 @@ export interface ProjectBuildOptions {
   fetch?: Fetch;
   /** The host OS; tests use it to plan macOS-only iOS builds anywhere. */
   platform?: NodeJS.Platform;
+  /** Folders holding installed provisioning profiles; tests point them at fixtures. */
+  profileFolders?: string[];
 }
 type FolderTarget = vscode.Uri | BuildRow;
 export class ProjectBuildController implements vscode.TreeDataProvider<BuildRow>, vscode.Disposable {
@@ -64,9 +67,10 @@ export class ProjectBuildController implements vscode.TreeDataProvider<BuildRow>
   private readonly fetchImpl?: Fetch;
   private readonly easPlanner: typeof planEasBuild;
   private readonly platform: NodeJS.Platform;
+  private readonly profileFolders?: string[];
   constructor(private readonly output: vscode.OutputChannel, private readonly store?: ProjectFolderStore, options: ProjectBuildOptions = {}) {
     this.ownsProcesses = !options.processes; this.processes = options.processes ?? new ProcessRunner();
-    this.findTools = options.findTools ?? findSignatureTools; this.history = options.history; this.secrets = options.secrets; this.fetchImpl = options.fetch; this.easPlanner = options.planEas ?? planEasBuild; this.platform = options.platform ?? process.platform;
+    this.findTools = options.findTools ?? findSignatureTools; this.history = options.history; this.secrets = options.secrets; this.fetchImpl = options.fetch; this.easPlanner = options.planEas ?? planEasBuild; this.platform = options.platform ?? process.platform; this.profileFolders = options.profileFolders;
   }
   private key(root: string): string { return process.platform === 'win32' ? root.toLowerCase() : root; }
   getChildren(parent?: BuildRow): BuildRow[] {
@@ -291,14 +295,17 @@ export class ProjectBuildController implements vscode.TreeDataProvider<BuildRow>
       }
       // Automatic signing with the App Store Connect key lets Xcode change the developer account, so it is opt-in twice.
       const key = !simulator && !flutter && this.secrets ? await loadAscKey(this.secrets) : undefined;
-      let automatic = false;
-      if (key) {
-        const signing = await vscode.window.showQuickPick([
-          { label: 'Use the signing already on this Mac', detail: 'Certificates and profiles in the keychain and Xcode. Nothing changes in your Apple Developer account.', automatic: false },
-          { label: `Automatic signing with App Store Connect key ${key.keyId}`, detail: 'Xcode may register the bundle ID and devices, and create or renew certificates and profiles in your Apple Developer account.', automatic: true }
+      let automatic = false, manual: ManualSigning | undefined;
+      if (!simulator && !flutter) {
+        type Signing = vscode.QuickPickItem & { signing: 'project' | 'manual' | 'automatic' };
+        const signing = await vscode.window.showQuickPick<Signing>([
+          { label: 'Use the project\'s signing settings', detail: 'Certificates and profiles already in the keychain and Xcode. Nothing changes in your Apple Developer account.', signing: 'project' },
+          { label: 'Manual: choose a certificate and profile on this Mac', detail: 'Reads signing identities and installed provisioning profiles. Nothing in the keychain or your account changes.', signing: 'manual' },
+          ...(key ? [{ label: `Automatic signing with App Store Connect key ${key.keyId}`, detail: 'Xcode may register the bundle ID and devices, and create or renew certificates and profiles in your Apple Developer account.', signing: 'automatic' as const }] : [])
         ], { placeHolder: 'Choose how to sign the archive' });
         if (!signing || this.stopped || this.cancelled) return;
-        automatic = signing.automatic;
+        automatic = signing.signing === 'automatic';
+        if (signing.signing === 'manual') { manual = await this.chooseManualSigning(ios, method!); if (!manual || this.stopped || this.cancelled) return; }
       }
       if (automatic && key) {
         const allow = await vscode.window.showWarningMessage('Allow Xcode to change your Apple Developer account?', { modal: true,
@@ -306,13 +313,14 @@ export class ProjectBuildController implements vscode.TreeDataProvider<BuildRow>
         if (allow !== 'Allow account changes' || this.stopped || this.cancelled) return;
       }
       const authentication = automatic && key ? { keyPath: '<temporary key file>', keyId: key.keyId, issuerId: key.issuerId } : undefined;
-      const choice = { variant, scheme, configuration, method, ...(authentication ? { authentication } : {}) };
+      const choice = { variant, scheme, configuration, method, ...(authentication ? { authentication } : {}), ...(manual ? { manual } : {}) };
       const plan = await planIosBuild(ios, choice, this.platform);
       const commands = plan.steps.map(step => [step.command, ...step.args].join(' '));
       const what = simulator ? 'Simulator app' : 'archive and IPA';
       const detail = `Project: ${ios.root}\nWorking folder: ${plan.steps[0].directory}\n${scheme ? `Scheme: ${scheme} (${plan.choice.configuration})\n` : ''}${method ? `Export: ${method}${plan.projectExportOptions ? `, using ${plan.projectExportOptions}` : ''}\n` : ''}Commands:\n${commands.join('\n')}\n\n`
         + `Only continue if you trust this folder and its build scripts. The build executes project and dependency code, including build phases and package plugins, writes build outputs and may download Swift packages${flutter && ios.podfile ? '. Flutter runs pod install itself when needed' : ''}. `
         + (simulator ? 'Simulator apps are not signed for devices. MobileFlow does not boot a Simulator or install the app.'
+          : manual ? `Signing: manual with "${manual.identity}" and profile "${manual.profileName}" (${manual.profileUuid}) for ${manual.bundleId}, team ${manual.teamId}. Read from this Mac; nothing in the keychain or your Apple Developer account changes, and nothing is uploaded to App Store Connect.`
           : automatic ? `Signing: automatic with App Store Connect key ${key!.keyId}. You allowed Xcode to change your Apple Developer account. Nothing is uploaded to App Store Connect.`
           : 'Signing uses the project\'s settings and the certificates and provisioning profiles already on this Mac. MobileFlow does not create or change certificates or profiles, and nothing is uploaded to App Store Connect.');
       const decision = await vscode.window.showWarningMessage(`Build ${ios.kind} iOS ${what}?`, { modal: true, detail }, 'Build iOS');
@@ -341,6 +349,23 @@ export class ProjectBuildController implements vscode.TreeDataProvider<BuildRow>
       void vscode.window.showInformationMessage(`iOS ${what} build succeeded.${first ? ` ${entry.artifacts.length} output(s) found.` : ' Check the task terminal for its location.'}`, ...(first ? ['Show output'] : []))
         .then(choice => { if (choice === 'Show output' && first && !this.stopped) void this.reveal(first); });
     }, 'iOS build failed');
+  }
+  /** Picks an installed profile and keychain identity that can sign this app for the export method. Read-only. */
+  private async chooseManualSigning(ios: IosTarget, method: ExportMethod): Promise<ManualSigning | undefined> {
+    const bundleIds = await detectIosBundleIds(ios);
+    if (bundleIds.length !== 1) throw new Error(bundleIds.length
+      ? `This project has ${bundleIds.length} bundle IDs (${bundleIds.join(', ')}), for example app extensions. Manual signing from MobileFlow applies one profile to every target, so use the project's signing settings, automatic signing, or an ExportOptions.plist with a profile for each bundle ID.`
+      : 'MobileFlow could not find the app\'s bundle ID (PRODUCT_BUNDLE_IDENTIFIER) in the Xcode project. Use the project\'s signing settings instead.');
+    const bundleId = bundleIds[0];
+    const local = await readLocalSigning(this.processes, this.profileFolders ?? profileFolders());
+    const options = usableProfiles(local.profiles, local.identities, bundleId, method);
+    if (!options.length) throw new Error(`No installed ${method} profile for ${bundleId} is valid and matches a signing identity in your keychain (${local.identities.length} identities, ${local.profiles.length} profiles found). Download profiles in Xcode > Settings > Accounts, or run Check iOS signing.`);
+    const picked = options.length === 1 ? options[0] : (await vscode.window.showQuickPick(options.map(option => ({ label: option.profile.name, description: `${option.profile.type} \u00b7 expires ${option.profile.expires.slice(0, 10)}`,
+      detail: `${option.profile.bundleId} \u00b7 team ${option.profile.teamId} \u00b7 ${option.identities.map(identity => identity.name).join(', ')}`, option })), { placeHolder: `Choose the ${method} profile for ${bundleId}` }))?.option;
+    if (!picked) return;
+    const identity = picked.identities.length === 1 ? picked.identities[0] : (await vscode.window.showQuickPick(picked.identities.map(candidate => ({ label: candidate.name, description: candidate.sha1, candidate })), { placeHolder: 'Choose the signing certificate' }))?.candidate;
+    if (!identity) return;
+    return { identity: identity.name, teamId: picked.profile.teamId, profileUuid: picked.profile.uuid, profileName: picked.profile.name, bundleId };
   }
   /** Every check and the confirmation text for a build, without asking anything or running anything. */
   private async prepareBuild(entry: FolderEntry, project: BuildProject, variant: BuildVariant): Promise<PreparedBuild> {
