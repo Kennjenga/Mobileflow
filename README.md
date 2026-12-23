@@ -123,6 +123,21 @@ Choose **Build iOS · Simulator** or **Build iOS · Archive and IPA…** (or **M
 
 Outputs (`.app`, `.xcarchive`, `.ipa`) are found in the conventional folders and listed under the project. Builds run as VS Code tasks, so **Cancel build** stops the task and its process tree. Signing uses the project's settings and the certificates and profiles already on the Mac. MobileFlow does not pass `-allowProvisioningUpdates`, create certificates or profiles, or upload anything. `build/` inside the app folder holds the outputs; add it to `.gitignore` if your project does not already ignore it. Expo apps without `ios/` and anyone on Windows or Linux can use **Build with EAS profile…** instead. This is covered by automated tests with fake tools; a real macOS qualification run is tracked in #6.
 
+## Check iOS signing with App Store Connect
+
+Prerequisites: a paid Apple Developer Program membership, and a team API key. In App Store Connect, open **Users and Access > Integrations > App Store Connect API**, create a team key with the **Developer** role or higher (Admin or App Manager also work), and download its `AuthKey_<key ID>.p8` file. Apple lets you download it only once. Note the **key ID** and the **issuer ID** shown above the key list. MobileFlow never asks for your Apple ID password.
+
+**MobileFlow: Manage App Store Connect Access** imports the `.p8` file, pre-fills the key ID from the file name, and asks for the issuer ID. The key must be an EC P-256 key; it is stored only in VS Code SecretStorage. MobileFlow signs a 20-minute ES256 token with Node's `crypto` for each check; tokens are never stored or logged.
+
+**Check iOS signing (App Store Connect)…** (or **MobileFlow: Check iOS Signing**) appears for iOS projects on every OS. It pre-fills the bundle ID from Expo `app.json` or the Xcode project's `PRODUCT_BUNDLE_IDENTIFIER` (test bundles and build-setting variables are skipped), then reads certificates, bundle IDs, devices and profiles with GET requests only. Next-page links are followed only on Apple's API host, up to 2000 items per list. The report in the MobileFlow output lists every certificate and profile with its expiry, and flags:
+
+- certificates and profiles that have expired or expire within 30 days, and profiles that are not active,
+- active profiles whose certificates have all expired,
+- an app bundle ID that is not registered (wildcard IDs such as `com.example.*` count),
+- a missing active development, ad hoc or App Store profile with a valid certificate for the app.
+
+Nothing is created, revoked or registered, and the keychain is not touched. Tested against a fake App Store Connect API only. Signing builds with the key, manual signing, device registration and iOS build numbers are the remaining parts of #14.
+
 ## Find an existing APK automatically
 
 Use **MobileFlow: Install APK from Folder** in the Command Palette, right-click an online Android device in **Devices**, or right-click a local folder in Explorer. In **Build Projects**, use **Install APK from this folder…** to search the selected app without choosing its root again. The welcome panel offers **Add folders…** and **Install APK from Folder**. Under any listed app, use **Install APK from another folder…** to browse independently. **Choose App or APK Folder** also accepts output folders and unrelated projects with APKs; build markers are only needed when you choose to build.

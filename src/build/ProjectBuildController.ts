@@ -4,7 +4,7 @@ import { homedir } from 'node:os';
 import { mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
 import { BuildPlan, BuildVariant, BuildProject, detectBuildProject, findBuildApks, planBuild, planExpoAndroidSetup, planFlutterGradleRelease } from './projectBuild';
 import { BuildTaskRunner } from './BuildTaskRunner';
-import { detectIosTarget, EXPORT_METHODS, ExportMethod, findIosOutputs, IOS_NEEDS_MAC, IosTarget, IosVariant, listSchemes, planIosBuild, planPodInstall } from './iosBuild';
+import { detectIosBundleIds, detectIosTarget, EXPORT_METHODS, ExportMethod, findIosOutputs, IOS_NEEDS_MAC, IosTarget, IosVariant, listSchemes, planIosBuild, planPodInstall } from './iosBuild';
 import { createEasProfiles, easProfileDescription, planEasBuild, readEasProfiles, requireEasProject } from './easBuild';
 import { inspectReleaseSetup, releaseReport, releaseSummary, ReleaseSetup } from './releaseSetup';
 import { BumpKind, bumpVersionName, planVersionBump, ReleaseRecord, reuseWarning, VersionBumpPlan } from './versionBump';
@@ -12,6 +12,7 @@ import { CommandCancelled, ProcessExecutor, ProcessRunner } from '../utils/proce
 import { ArtifactSignature, findSignatureTools, SignatureTools, signatureLabel, signatureReport, verifyArtifact } from './artifactSignature';
 import { Fetch } from '../publish/googleAuth';
 import { managePlayAccess, manageRollout, publishToPlay, syncPlayListing } from '../publish/playPublishFlow';
+import { checkIosSigning, manageAppStoreAccess } from '../publish/ascFlow';
 import { describeReleaseStep, ReleaseStep, runReleasePipeline, validateReleasePipeline } from '../workflows/releasePipeline';
 import { ACTIONS_SECRETS, detectPackageManager, findRepositoryRoot, renderActionsWorkflow } from '../workflows/actionsExport';
 import { createUploadKeystore, deleteSigningProfile, injectedSigningEnv, inspectKeystore, loadSigningProfile, saveSigningProfile, SecretStore, SigningProfile } from './signingProfile';
@@ -95,6 +96,7 @@ export class ProjectBuildController implements vscode.TreeDataProvider<BuildRow>
       ...(entry.available && entry.ios ? (this.platform === 'darwin'
         ? [action('Build iOS · Simulator', 'device-mobile', 'mobileflow.buildIosSimulator'), ...(entry.ios.kind !== 'Swift package' ? [action('Build iOS · Archive and IPA…', 'package', 'mobileflow.buildIosArchive')] : [])]
         : [{ label: 'iOS builds need macOS with Xcode', icon: 'info', folder: entry.root }]) : []),
+      ...(entry.available && entry.ios && this.secrets ? [action('Check iOS signing (App Store Connect)…', 'shield', 'mobileflow.checkIosSigning')] : []),
       ...entry.artifacts.map(file => {
         const signature = entry.signatures?.[file];
         return { ...action(basename(file), signature && signature.status !== 'release' ? 'warning' : 'package', 'mobileflow.revealBuildArtifact', [file]), description: signature ? signatureLabel(signature) : undefined };
@@ -561,6 +563,22 @@ export class ProjectBuildController implements vscode.TreeDataProvider<BuildRow>
       const summary = await manageRollout({ project, secrets: this.secrets, output: this.output, fetch: this.fetchImpl });
       if (summary) entry.status = 'Google Play rollout updated';
     }, 'Rollout change failed');
+  }
+  /** Read-only check of certificates, profiles, bundle IDs and devices against this app's bundle ID. */
+  async checkIosSigning(target?: FolderTarget): Promise<void> {
+    await this.operate(target, async entry => {
+      if (!this.secrets) throw new Error('Secure storage is unavailable, so MobileFlow cannot keep App Store Connect credentials.');
+      const ios = await detectIosTarget(entry.root);
+      if (!ios) throw new Error('No iOS app was found in this folder. Choose an Xcode project or a Flutter, React Native or Expo app with an ios/ folder.');
+      entry.ios = ios;
+      const report = await checkIosSigning({ root: ios.root, bundleIds: await detectIosBundleIds(ios), secrets: this.secrets, output: this.output, fetch: this.fetchImpl });
+      if (report) { const problems = report.issues.filter(issue => issue.severity === 'error').length; entry.status = problems ? `iOS signing: ${problems} problem(s)` : report.issues.length ? `iOS signing: ${report.issues.length} warning(s)` : 'iOS signing: OK'; }
+    }, 'iOS signing check failed');
+  }
+  async manageAppStoreAccess(): Promise<void> {
+    if (this.stopped) return;
+    try { if (!this.secrets) throw new Error('Secure storage is unavailable.'); await manageAppStoreAccess(this.secrets, this.output); }
+    catch (error) { this.report(error); }
   }
   /** Uploads store listing text and images from the fastlane supply layout after a confirmation. */
   async syncPlayListing(target?: FolderTarget): Promise<void> {

@@ -192,3 +192,26 @@ export async function findIosOutputs(target: IosTarget, variant: IosVariant): Pr
   for (const file of found) if (/\.ipa$/i.test(file) ? await isFile(file) : await isDirectory(file)) usable.push(file);
   return usable.sort();
 }
+
+/**
+ * The app's bundle identifiers, read from app.json (Expo) or the Xcode project file, without running anything.
+ * Test bundles and identifiers built from build settings, such as $(PRODUCT_NAME), are left out.
+ */
+export async function detectIosBundleIds(target: IosTarget): Promise<string[]> {
+  const found = new Set<string>();
+  if (target.kind === 'Expo') {
+    try { const id = JSON.parse(await small(join(target.root, 'app.json')) || '{}')?.expo?.ios?.bundleIdentifier; if (typeof id === 'string') found.add(id); } catch { /* fall through to the Xcode project */ }
+  }
+  if (target.kind !== 'Swift package') {
+    const projects = (await readdir(target.directory, { withFileTypes: true }).catch(() => [])).filter(entry => entry.isDirectory() && entry.name.endsWith('.xcodeproj'));
+    for (const project of projects) {
+      const file = join(target.directory, project.name, 'project.pbxproj');
+      if (!await isFile(file) || (await stat(file)).size > 8 * 1024 * 1024) continue;
+      for (const match of (await readFile(file, 'utf8')).matchAll(/PRODUCT_BUNDLE_IDENTIFIER = "?([^";\s]+)"?;/g)) {
+        const id = match[1];
+        if (!id.includes('$') && !/Tests$/i.test(id)) found.add(id);
+      }
+    }
+  }
+  return [...found].sort();
+}

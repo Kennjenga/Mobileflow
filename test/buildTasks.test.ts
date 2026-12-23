@@ -419,6 +419,33 @@ test('iOS archive builds list schemes, confirm every command, then archive and e
     const count=executions.length;await other.buildIos(undefined,'ios-simulator');assert.equal(executions.length,count);assert.match(errors.at(-1)!,/need macOS with Xcode/);
   } finally { projectPicker=undefined;beforeTaskExit=undefined;autoExit=null;approval=undefined;controller.dispose();other.dispose(); await rm(root,{recursive:true,force:true}); }
 });
+test('Check iOS signing reads App Store Connect with the stored key, reports problems and never logs key material', async () => {
+  const root = await mkdtemp(join(tmpdir(),'MobileFlow ios signing-'));
+  await mkdir(join(root,'Demo.xcodeproj'),{recursive:true});await writeFile(join(root,'Demo.xcodeproj','project.pbxproj'),'PRODUCT_BUNDLE_IDENTIFIER = xyz.kennbuilds.app;');
+  const { privateKey } = generateKeyPairSync('ec',{namedCurve:'prime256v1',privateKeyEncoding:{type:'pkcs8',format:'pem'},publicKeyEncoding:{type:'spki',format:'pem'}});
+  const values=new Map<string,string>([['mobileflow.appStoreConnect.key.v1',JSON.stringify({issuerId:'57246542-96fe-1a63-e053-0824d011072a',keyId:'2X9R4HXF34',privateKey})]]);
+  const secrets={get:async(key:string)=>values.get(key),store:async(key:string,value:string)=>{values.set(key,value);},delete:async(key:string)=>{values.delete(key);}};
+  const requests:string[]=[];const auth:string[]=[];
+  const apple=(async(url:string,init:any={})=>{
+    requests.push(`${init.method ?? 'GET'} ${url.replace('https://api.appstoreconnect.apple.com/v1/','').split('?')[0]}`);auth.push(init.headers?.Authorization ?? '');
+    const data=url.includes('/bundleIds')?[{id:'B1',type:'bundleIds',attributes:{identifier:'xyz.kennbuilds.app'}}]:[];
+    return new Response(JSON.stringify({data}),{status:200});
+  }) as unknown as typeof fetch;
+  const lines:string[]=[];const controller=new ProjectBuildController({appendLine:(line:string)=>lines.push(line),show(){}} as any,undefined,{secrets,fetch:apple});
+  selectedFolder=root;selectedFolders=undefined;vscode.workspace.isTrusted=true;vscode.env.remoteName=undefined;
+  try {
+    await controller.select();
+    assert.ok(allRows(controller).some(row=>row.label==='Check iOS signing (App Store Connect)\u2026'&&row.command?.command==='mobileflow.checkIosSigning'));
+    inputs=[undefined];await controller.checkIosSigning();
+    assert.equal(requests.length,0,'cancelling the bundle ID prompt sends nothing');
+    inputs=['xyz.kennbuilds.app'];await controller.checkIosSigning();
+    assert.deepEqual(requests,['GET certificates','GET bundleIds','GET devices','GET profiles']);
+    assert.ok(allRows(controller).some(row=>row.label==='iOS signing: 3 warning(s)'));
+    const log=lines.join('\n');
+    assert.match(log,/App bundle ID: xyz\.kennbuilds\.app\n  development: no usable profile/);
+    assert.ok(!log.includes('PRIVATE KEY')&&!auth.some(token=>log.includes(token.slice(7))),'neither the key nor the token is logged');
+  } finally { inputs=[];controller.dispose(); await rm(root,{recursive:true,force:true}); }
+});
 test('Update Google Play store listing sends nothing until confirmed, then updates text and images in one edit', async () => {
   const root = await mkdtemp(join(tmpdir(),'MobileFlow play listing-'));
   await mkdir(join(root,'app'),{recursive:true});
