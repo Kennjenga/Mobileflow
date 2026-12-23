@@ -144,7 +144,9 @@ Nothing is created, revoked or registered, and the keychain is not touched.
 
 **Automatic signing with the key.** Automatic signing needs a separate confirmation, **Allow account changes**, because `-allowProvisioningUpdates` lets Xcode register the bundle ID and connected devices, create a signing certificate (adding its private key to the login keychain) and create or renew provisioning profiles. MobileFlow then writes the key to a private temporary folder (file mode 0600), passes `-allowProvisioningUpdates -authenticationKeyPath <file> -authenticationKeyID <id> -authenticationKeyIssuerID <issuer>` to both the archive and export steps, and deletes the folder when the build ends, fails or is cancelled. The confirmation shows `<temporary key file>` instead of the path. Flutter apps are not offered this, because `flutter build ipa` cannot pass the key to Xcode.
 
-Tested against a fake App Store Connect API, fake Xcode and fake `security` output only. Device registration and iOS build numbers are the remaining parts of #14.
+**Register a device.** **MobileFlow: Register iOS Device in Apple Developer Account** offers iPhones and iPads found by iOS discovery, or a typed UDID (40 hex characters, or the newer `ABCDEF01-0123456789ABCDEF` form). It first looks the UDID up (`GET /v1/devices?filter[udid]=`). An enabled device is reported and nothing is written. A disabled one can be re-enabled (`PATCH`), and a new one registered (`POST /v1/devices`, platform `IOS`), each only after a confirmation that names the UDID and device name and explains that Apple allows 100 devices of each type per membership year and that removing a device does not free its slot until renewal. Existing profiles do not change; regenerate them, or let Xcode do it with automatic signing.
+
+Tested against a fake App Store Connect API, fake Xcode and fake `security` output only. iOS build numbers are the remaining part of #14.
 
 ## Find an existing APK automatically
 

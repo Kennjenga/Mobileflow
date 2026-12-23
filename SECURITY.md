@@ -2,7 +2,7 @@
 
 MobileFlow is a local development preview. On macOS it can build iOS Simulator apps and IPAs with the signing already set up in Xcode; it cannot install, launch or run workflows on an iPhone.
 
-MobileFlow contacts external services only when you start an action that needs them: Google (`oauth2.googleapis.com`, `androidpublisher.googleapis.com`) to publish to Google Play or manage rollouts and listings, and Apple (`api.appstoreconnect.apple.com`) to check iOS signing. The Google service-account key and the App Store Connect API key are kept only in VS Code SecretStorage, and the short-lived access tokens made from them are never stored or logged.
+MobileFlow contacts external services only when you start an action that needs them: Google (`oauth2.googleapis.com`, `androidpublisher.googleapis.com`) to publish to Google Play or manage rollouts and listings, and Apple (`api.appstoreconnect.apple.com`) to check iOS signing or register a device. The Google service-account key and the App Store Connect API key are kept only in VS Code SecretStorage, and the short-lived access tokens made from them are never stored or logged.
 
 Do not post credentials, Apple account details, device pairing records, physical serials, private screenshots, APKs or unredacted logs in public issues. Use GitHub's private vulnerability reporting when the repository owner enables it. If unavailable, ask the repository maintainer for a private reporting channel without disclosing the vulnerability publicly. No reporting address is configured yet.
 

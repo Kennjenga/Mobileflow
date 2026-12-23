@@ -4,7 +4,7 @@ import { createPublicKey, createVerify, generateKeyPairSync } from 'node:crypto'
 import { mkdtemp, realpath, mkdir, writeFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { ascError, ascToken, bundleMatches, keyIdFromFileName, parseAscKey, readSigningData, SigningData, signingReport } from '../src/publish/appStoreConnect';
+import { ascError, ascToken, bundleMatches, enableDevice, findDevice, keyIdFromFileName, parseAscKey, readSigningData, registerDevice, SigningData, signingReport, validDeviceName, validUdid } from '../src/publish/appStoreConnect';
 import { detectIosBundleIds, detectIosTarget } from '../src/build/iosBuild';
 
 const API = 'https://api.appstoreconnect.apple.com/v1';
@@ -125,4 +125,30 @@ test('bundle IDs come from the Xcode project or Expo app.json, without test bund
     await writeFile(join(expo, 'app.json'), JSON.stringify({ expo: { ios: { bundleIdentifier: 'xyz.kennbuilds.expo' } } }));
     assert.deepEqual(await detectIosBundleIds((await detectIosTarget(expo))!), ['xyz.kennbuilds.expo']);
   } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('device UDIDs and names are validated before anything is sent', () => {
+  assert.equal(validUdid('ABCDEF01-0123456789ABCDEF'), undefined);
+  assert.equal(validUdid('a'.repeat(40)), undefined);
+  assert.match(validUdid('00008110-001A')!, /device UDID/); assert.match(validUdid('g'.repeat(40))!, /device UDID/);
+  assert.equal(validDeviceName('Test iPhone'), undefined); assert.match(validDeviceName(' ')!, /1 to 50/); assert.match(validDeviceName('x'.repeat(51))!, /1 to 50/);
+});
+
+test('device lookup, registration and re-enabling send exactly the documented requests', async () => {
+  const key = parseAscKey(ISSUER, KEY_ID, pem('prime256v1')), calls: { method: string; url: string; body?: any }[] = [];
+  let status = 201;
+  const impl = (async (url: string, init: RequestInit = {}) => {
+    const body = typeof init.body === 'string' ? JSON.parse(init.body) : undefined; calls.push({ method: init.method ?? 'GET', url: url.replace(`${API}/`, ''), body });
+    if (status === 409) return new Response(JSON.stringify({ errors: [{ status: '409', detail: 'A device with number ABCDEF01-0123456789ABCDEF already exists on this team.' }] }), { status });
+    if ((init.method ?? 'GET') === 'GET') return new Response(JSON.stringify({ data: [{ id: 'D9', type: 'devices', attributes: { name: 'Old', udid: 'abcdef01-0123456789abcdef', status: 'DISABLED' } }, { id: 'D8', type: 'devices', attributes: { udid: 'ABCDEF02-0000000000000000' } }] }), { status: 200 });
+    return new Response(JSON.stringify({ data: { id: body.data.id ?? 'D10', type: 'devices', attributes: { name: body.data.attributes.name ?? 'Old', udid: 'ABCDEF01-0123456789ABCDEF', status: 'ENABLED' } } }), { status });
+  }) as unknown as typeof fetch;
+  assert.deepEqual(await findDevice(key, ' ABCDEF01-0123456789ABCDEF ', { fetch: impl }), { id: 'D9', name: 'Old', udid: 'abcdef01-0123456789abcdef', status: 'DISABLED' }, 'UDIDs match case-insensitively');
+  assert.equal(calls[0].url, 'devices?filter[udid]=ABCDEF01-0123456789ABCDEF&limit=10');
+  assert.equal((await registerDevice(key, { name: ' Test iPhone ', udid: 'ABCDEF01-0123456789ABCDEF' }, { fetch: impl })).status, 'ENABLED');
+  assert.deepEqual(calls[1], { method: 'POST', url: 'devices', body: { data: { type: 'devices', attributes: { name: 'Test iPhone', platform: 'IOS', udid: 'ABCDEF01-0123456789ABCDEF' } } } });
+  status = 200; await enableDevice(key, 'D9', { fetch: impl });
+  assert.deepEqual(calls[2], { method: 'PATCH', url: 'devices/D9', body: { data: { type: 'devices', id: 'D9', attributes: { status: 'ENABLED' } } } });
+  status = 409;
+  await assert.rejects(registerDevice(key, { name: 'x', udid: 'ABCDEF01-0123456789ABCDEF' }, { fetch: impl }), /refused the device: A device with number .* already exists.*yearly device limit/);
 });

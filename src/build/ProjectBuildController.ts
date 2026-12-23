@@ -13,7 +13,7 @@ import { CommandCancelled, ProcessExecutor, ProcessRunner } from '../utils/proce
 import { ArtifactSignature, findSignatureTools, SignatureTools, signatureLabel, signatureReport, verifyArtifact } from './artifactSignature';
 import { Fetch } from '../publish/googleAuth';
 import { managePlayAccess, manageRollout, publishToPlay, syncPlayListing } from '../publish/playPublishFlow';
-import { checkIosSigning, loadAscKey, manageAppStoreAccess } from '../publish/ascFlow';
+import { checkIosSigning, loadAscKey, manageAppStoreAccess, registerIosDevice } from '../publish/ascFlow';
 import { describeReleaseStep, ReleaseStep, runReleasePipeline, validateReleasePipeline } from '../workflows/releasePipeline';
 import { ACTIONS_SECRETS, detectPackageManager, findRepositoryRoot, renderActionsWorkflow } from '../workflows/actionsExport';
 import { createUploadKeystore, deleteSigningProfile, injectedSigningEnv, inspectKeystore, loadSigningProfile, saveSigningProfile, SecretStore, SigningProfile } from './signingProfile';
@@ -628,6 +628,12 @@ export class ProjectBuildController implements vscode.TreeDataProvider<BuildRow>
       const report = await checkIosSigning({ root: ios.root, bundleIds: await detectIosBundleIds(ios), secrets: this.secrets, output: this.output, fetch: this.fetchImpl });
       if (report) { const problems = report.issues.filter(issue => issue.severity === 'error').length; entry.status = problems ? `iOS signing: ${problems} problem(s)` : report.issues.length ? `iOS signing: ${report.issues.length} warning(s)` : 'iOS signing: OK'; }
     }, 'iOS signing check failed');
+  }
+  /** Registers a connected or typed iOS device in the Apple Developer account after a confirmation. */
+  async registerIosDevice(connected: { name: string; udid: string }[] = []): Promise<void> {
+    if (this.stopped) return;
+    try { if (!this.secrets) throw new Error('Secure storage is unavailable, so MobileFlow cannot keep App Store Connect credentials.'); await registerIosDevice({ connected, secrets: this.secrets, output: this.output, fetch: this.fetchImpl }); }
+    catch (error) { this.report(error); }
   }
   async manageAppStoreAccess(): Promise<void> {
     if (this.stopped) return;

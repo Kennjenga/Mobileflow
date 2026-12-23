@@ -259,6 +259,12 @@
         "icon": "$(shield)"
       },
       {
+        "command": "mobileflow.registerIosDevice",
+        "title": "Register iOS Device in Apple Developer Account",
+        "category": "MobileFlow",
+        "icon": "$(device-mobile)"
+      },
+      {
         "command": "mobileflow.managePlayRollout",
         "title": "Manage Google Play Rollout",
         "category": "MobileFlow",

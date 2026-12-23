@@ -3,7 +3,7 @@ import { readFile, stat } from 'node:fs/promises';
 import { basename } from 'node:path';
 import { SecretStore } from '../build/signingProfile';
 import { Fetch } from './googleAuth';
-import { AscKey, keyIdFromFileName, parseAscKey, readSigningData, signingReport, SigningReport, validIssuerId, validKeyId } from './appStoreConnect';
+import { AscKey, Device, enableDevice, findDevice, keyIdFromFileName, parseAscKey, readSigningData, registerDevice, signingReport, SigningReport, validDeviceName, validIssuerId, validKeyId, validUdid } from './appStoreConnect';
 
 const KEY = 'mobileflow.appStoreConnect.key.v1';
 const GUIDE = 'https://developer.apple.com/documentation/appstoreconnectapi/creating-api-keys-for-app-store-connect-api';
@@ -69,4 +69,45 @@ export async function checkIosSigning(context: SigningCheckContext): Promise<Sig
   const summary = report.issues.length ? `iOS signing: ${errors} problem(s), ${report.issues.length - errors} warning(s).` : 'iOS signing: no problems found.';
   void vscode.window.showInformationMessage(summary, 'Show details').then(choice => { if (choice) context.output.show(true); });
   return report;
+}
+
+export interface RegisterDeviceContext { connected: { name: string; udid: string }[]; secrets: SecretStore; output: vscode.OutputChannel; fetch?: Fetch }
+/**
+ * Registers a connected (or typed) iPhone in the Apple Developer account for development and ad hoc profiles.
+ * The account is read first; registering or re-enabling needs an explicit confirmation.
+ */
+export async function registerIosDevice(context: RegisterDeviceContext): Promise<Device | undefined> {
+  const key = await ensureAscKey(context.secrets); if (!key) return;
+  type Choice = vscode.QuickPickItem & { device?: { name: string; udid: string } };
+  const choice = await vscode.window.showQuickPick<Choice>([
+    ...context.connected.map(device => ({ label: device.name, description: device.udid, detail: 'Connected to this computer', device })),
+    { label: 'Enter a UDID\u2026', detail: 'For a device that is not connected. Find it in Finder or Xcode > Devices and Simulators.' }
+  ], { placeHolder: 'Choose the iPhone or iPad to register in your Apple Developer account' });
+  if (!choice) return;
+  const udid = choice.device?.udid ?? await vscode.window.showInputBox({ prompt: 'Device UDID', ignoreFocusOut: true, validateInput: validUdid });
+  if (!udid) return; if (validUdid(udid)) throw new Error(validUdid(udid));
+  const api = (signal: AbortSignal) => ({ fetch: context.fetch, signal });
+  const existing = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: 'Checking App Store Connect devices\u2026', cancellable: true }, async (_progress, cancellation) => {
+    const abort = new AbortController(); cancellation.onCancellationRequested(() => abort.abort()); return findDevice(key, udid, api(abort.signal));
+  });
+  if (existing?.status === 'ENABLED') {
+    context.output.appendLine(`Device ${udid} is already registered as "${existing.name}" and enabled.`);
+    void vscode.window.showInformationMessage(`"${existing.name}" is already registered and enabled. Profiles that should include it may still need to be regenerated.`);
+    return existing;
+  }
+  const name = existing?.name ?? await vscode.window.showInputBox({ prompt: 'Name for this device in your Apple Developer account', value: choice.device?.name ?? '', ignoreFocusOut: true, validateInput: validDeviceName });
+  if (!name) return;
+  const action = existing ? 'Enable device' : 'Register device';
+  const detail = `UDID: ${udid.trim()}\nName: ${name.trim()}\nApp Store Connect key: ${key.keyId}\n\n`
+    + (existing ? `This device is registered but ${existing.status.toLowerCase()}. Enabling it lets new or regenerated development and ad hoc profiles include it.`
+      : 'Registering adds this device to your Apple Developer account so development and ad hoc profiles can include it. Apple allows 100 devices of each type per membership year; removing or disabling a device does not free its slot until the membership renews.')
+    + ' Existing profiles do not change: regenerate them, or let Xcode do it with automatic signing.';
+  if (await vscode.window.showWarningMessage(`${existing ? 'Enable' : 'Register'} this device in your Apple Developer account?`, { modal: true, detail }, action) !== action) return;
+  const device = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: existing ? 'Enabling device\u2026' : 'Registering device\u2026', cancellable: false }, async () => {
+    const abort = new AbortController();
+    return existing ? enableDevice(key, existing.id, api(abort.signal)) : registerDevice(key, { name, udid }, api(abort.signal));
+  });
+  context.output.appendLine(`\n${new Date().toISOString()}: ${existing ? 'enabled' : 'registered'} iOS device "${device.name}" (${device.udid}) with key ${key.keyId}. Regenerate development and ad hoc profiles to include it.`);
+  void vscode.window.showInformationMessage(`"${device.name}" ${existing ? 'enabled' : 'registered'}. Regenerate development and ad hoc profiles to include it.`);
+  return device;
 }

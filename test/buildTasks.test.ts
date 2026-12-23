@@ -511,6 +511,37 @@ test('manual iOS signing offers only usable installed profiles, signs with the c
     assert.equal(executions.length,count);assert.match(errors.at(-1)!,/2 bundle IDs \(xyz\.kennbuilds\.app, xyz\.kennbuilds\.app\.widget\).*applies one profile to every target/);
   } finally { projectPicker=undefined;autoExit=null;approval=undefined;controller.dispose(); await rm(root,{recursive:true,force:true}); }
 });
+test('registering an iOS device reads the account first and writes only after its own confirmation', async () => {
+  const { privateKey } = generateKeyPairSync('ec',{namedCurve:'prime256v1',privateKeyEncoding:{type:'pkcs8',format:'pem'},publicKeyEncoding:{type:'spki',format:'pem'}});
+  const values=new Map<string,string>([['mobileflow.appStoreConnect.key.v1',JSON.stringify({issuerId:'57246542-96fe-1a63-e053-0824d011072a',keyId:'2X9R4HXF34',privateKey})]]);
+  const secrets={get:async(key:string)=>values.get(key),store:async(key:string,value:string)=>{values.set(key,value);},delete:async(key:string)=>{values.delete(key);}};
+  let registered:any[]=[];const requests:string[]=[];
+  const apple=(async(url:string,init:any={})=>{
+    const method=init.method ?? 'GET';requests.push(`${method} ${url.replace('https://api.appstoreconnect.apple.com/v1/','').split('?')[0]}`);
+    if(method==='GET')return new Response(JSON.stringify({data:registered}),{status:200});
+    const body=JSON.parse(init.body);return new Response(JSON.stringify({data:{id:body.data.id ?? 'D1',type:'devices',attributes:{name:body.data.attributes.name ?? 'Test iPhone',udid:'ABCDEF01-0123456789ABCDEF',status:'ENABLED'}}}),{status:method==='POST'?201:200});
+  }) as unknown as typeof fetch;
+  const lines:string[]=[];const controller=new ProjectBuildController({appendLine:(line:string)=>lines.push(line),show(){}} as any,undefined,{secrets,fetch:apple});
+  const connected=[{name:'Test iPhone',udid:'ABCDEF01-0123456789ABCDEF'}];
+  let offered:string[]=[];projectPicker=items=>{offered=items.map(item=>item.label);return items[0];};
+  selectedFolder='';approvals=[];afterApproval=undefined;
+  try {
+    inputs=[undefined];approval=undefined;await controller.registerIosDevice(connected);
+    assert.deepEqual(offered,['Test iPhone','Enter a UDID\u2026']);assert.deepEqual(requests,['GET devices'],'cancelling the name prompt writes nothing');
+    requests.length=0;inputs=['Test iPhone'];approval=undefined;await controller.registerIosDevice(connected);
+    assert.deepEqual(requests,['GET devices']);assert.match(lastWarningDetail,/UDID: ABCDEF01-0123456789ABCDEF\nName: Test iPhone[\s\S]*100 devices of each type per membership year/);
+    requests.length=0;inputs=['Test iPhone'];approval='Register device';await controller.registerIosDevice(connected);
+    assert.deepEqual(requests,['GET devices','POST devices']);assert.match(lines.join('\n'),/registered iOS device "Test iPhone" \(ABCDEF01-0123456789ABCDEF\)/);
+
+    registered=[{id:'D1',type:'devices',attributes:{name:'Test iPhone',udid:'ABCDEF01-0123456789ABCDEF',status:'ENABLED'}}];
+    requests.length=0;await controller.registerIosDevice(connected);
+    assert.deepEqual(requests,['GET devices'],'an enabled device is not registered twice');assert.match(notices.at(-1)!,/already registered and enabled/);
+    registered=[{id:'D1',type:'devices',attributes:{name:'Test iPhone',udid:'ABCDEF01-0123456789ABCDEF',status:'DISABLED'}}];
+    requests.length=0;approval='Enable device';await controller.registerIosDevice(connected);
+    assert.deepEqual(requests,['GET devices','PATCH devices/D1']);
+    assert.ok(!lines.join('\n').includes(privateKey.trim().split('\n')[1]));
+  } finally { projectPicker=undefined;inputs=[];approval=undefined;controller.dispose(); }
+});
 test('Update Google Play store listing sends nothing until confirmed, then updates text and images in one edit', async () => {
   const root = await mkdtemp(join(tmpdir(),'MobileFlow play listing-'));
   await mkdir(join(root,'app'),{recursive:true});
