@@ -259,6 +259,12 @@
         "icon": "$(shield)"
       },
       {
+        "command": "mobileflow.bumpIosVersion",
+        "title": "Bump iOS Version and Build Number",
+        "category": "MobileFlow",
+        "icon": "$(arrow-up)"
+      },
+      {
         "command": "mobileflow.registerIosDevice",
         "title": "Register iOS Device in Apple Developer Account",
         "category": "MobileFlow",

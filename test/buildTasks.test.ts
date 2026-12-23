@@ -542,6 +542,38 @@ test('registering an iOS device reads the account first and writes only after it
     assert.ok(!lines.join('\n').includes(privateKey.trim().split('\n')[1]));
   } finally { projectPicker=undefined;inputs=[];approval=undefined;controller.dispose(); }
 });
+test('iOS archives record their build number, warn on reuse, and Bump iOS version goes past local and uploaded builds', async () => {
+  const root = await mkdtemp(join(tmpdir(),'MobileFlow ios bump-'));
+  await mkdir(join(root,'Demo.xcworkspace'),{recursive:true});await mkdir(join(root,'Demo.xcodeproj'),{recursive:true});
+  const pbx=join(root,'Demo.xcodeproj','project.pbxproj');await writeFile(pbx,'MARKETING_VERSION = 1.4; CURRENT_PROJECT_VERSION = 7; PRODUCT_BUNDLE_IDENTIFIER = xyz.kennbuilds.app;');
+  const { privateKey } = generateKeyPairSync('ec',{namedCurve:'prime256v1',privateKeyEncoding:{type:'pkcs8',format:'pem'},publicKeyEncoding:{type:'spki',format:'pem'}});
+  const values=new Map<string,string>([['mobileflow.appStoreConnect.key.v1',JSON.stringify({issuerId:'57246542-96fe-1a63-e053-0824d011072a',keyId:'2X9R4HXF34',privateKey})]]);
+  const secrets={get:async(key:string)=>values.get(key),store:async(key:string,value:string)=>{values.set(key,value);},delete:async(key:string)=>{values.delete(key);}};
+  let saved:unknown={};const history={get:()=>saved,set:async(value:unknown)=>{saved=value;}};
+  const requests:string[]=[];
+  const apple=(async(url:string,init:any={})=>{requests.push(`${init.method ?? 'GET'} ${url.split('?')[0].replace('https://api.appstoreconnect.apple.com/v1/','')}`);
+    return new Response(JSON.stringify({data:url.includes('/apps?')?[{id:'A1',type:'apps',attributes:{bundleId:'xyz.kennbuilds.app'}}]:[{id:'b',type:'builds',attributes:{version:'12'}}]}),{status:200});}) as unknown as typeof fetch;
+  const processes={run:async()=>({stdout:Buffer.from('{"workspace":{"schemes":["Demo"]}}'),stderr:Buffer.alloc(0)})};
+  const controller=new ProjectBuildController({appendLine(){},show(){}} as any,undefined,{processes,secrets,history,fetch:apple,platform:'darwin'});
+  selectedFolder=root;selectedFolders=undefined;approvals=[];afterApproval=undefined;vscode.workspace.isTrusted=true;vscode.env.remoteName=undefined;
+  projectPicker=items=>items.find(item=>item.label==='App Store'||item.label==='Patch')??items[0];
+  try {
+    await controller.select();
+    assert.ok(allRows(controller).some(row=>row.label==='Bump iOS version\u2026'&&row.command?.command==='mobileflow.bumpIosVersion'));
+    approval='Build iOS';autoExit=0;await controller.buildIos(undefined,'ios-archive');
+    assert.equal((saved as any)[`${process.platform==='win32'?root.toLowerCase():root}#ios`].versionCode,7,'a successful archive records its build number');
+    approval=undefined;await controller.buildIos(undefined,'ios-archive');
+    assert.match(lastWarningDetail,/Warning: Build number 7 is not higher than 7, which an archive on \d{4}-\d{2}-\d{2} already used/);
+
+    requests.length=0;approval=undefined;await controller.bumpIosVersion();
+    assert.deepEqual(requests,['GET apps','GET builds'],'the account is only read');
+    assert.match(lastWarningDetail,/From: 1\.4 \(7\)\nTo: 1\.4\.1 \(13\)\nHighest build archived here: 7 \(\d{4}-\d{2}-\d{2}\)\nApp Store Connect: highest uploaded build 12/);
+    assert.equal(await readFile(pbx,'utf8'),'MARKETING_VERSION = 1.4; CURRENT_PROJECT_VERSION = 7; PRODUCT_BUNDLE_IDENTIFIER = xyz.kennbuilds.app;','declining changes nothing');
+    approval='Update version';await controller.bumpIosVersion();
+    assert.equal(await readFile(pbx,'utf8'),'MARKETING_VERSION = 1.4.1; CURRENT_PROJECT_VERSION = 13; PRODUCT_BUNDLE_IDENTIFIER = xyz.kennbuilds.app;');
+    assert.ok(allRows(controller).some(row=>row.label==='iOS version 1.4.1 (13)'));
+  } finally { projectPicker=undefined;autoExit=null;approval=undefined;controller.dispose(); await rm(root,{recursive:true,force:true}); }
+});
 test('Update Google Play store listing sends nothing until confirmed, then updates text and images in one edit', async () => {
   const root = await mkdtemp(join(tmpdir(),'MobileFlow play listing-'));
   await mkdir(join(root,'app'),{recursive:true});

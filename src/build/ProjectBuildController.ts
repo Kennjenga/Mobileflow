@@ -5,6 +5,8 @@ import { mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs
 import { BuildPlan, BuildVariant, BuildProject, detectBuildProject, findBuildApks, planBuild, planExpoAndroidSetup, planFlutterGradleRelease } from './projectBuild';
 import { BuildTaskRunner } from './BuildTaskRunner';
 import { ManualSigning, profileFolders, readLocalSigning, usableProfiles } from './iosSigning';
+import { iosReuseWarning, planIosVersionBump, readIosVersion } from './iosVersion';
+import { highestUploadedBuild } from '../publish/appStoreConnect';
 import { detectIosBundleIds, detectIosTarget, EXPORT_METHODS, ExportMethod, findIosOutputs, IOS_NEEDS_MAC, IosTarget, IosVariant, listSchemes, planIosBuild, planPodInstall } from './iosBuild';
 import { createEasProfiles, easProfileDescription, planEasBuild, readEasProfiles, requireEasProject } from './easBuild';
 import { inspectReleaseSetup, releaseReport, releaseSummary, ReleaseSetup } from './releaseSetup';
@@ -100,6 +102,7 @@ export class ProjectBuildController implements vscode.TreeDataProvider<BuildRow>
       ...(entry.available && entry.ios ? (this.platform === 'darwin'
         ? [action('Build iOS · Simulator', 'device-mobile', 'mobileflow.buildIosSimulator'), ...(entry.ios.kind !== 'Swift package' ? [action('Build iOS · Archive and IPA…', 'package', 'mobileflow.buildIosArchive')] : [])]
         : [{ label: 'iOS builds need macOS with Xcode', icon: 'info', folder: entry.root }]) : []),
+      ...(entry.available && entry.ios && entry.ios.kind !== 'Swift package' ? [action('Bump iOS version…', 'arrow-up', 'mobileflow.bumpIosVersion')] : []),
       ...(entry.available && entry.ios && this.secrets ? [action('Check iOS signing (App Store Connect)…', 'shield', 'mobileflow.checkIosSigning')] : []),
       ...entry.artifacts.map(file => {
         const signature = entry.signatures?.[file];
@@ -315,6 +318,8 @@ export class ProjectBuildController implements vscode.TreeDataProvider<BuildRow>
       const authentication = automatic && key ? { keyPath: '<temporary key file>', keyId: key.keyId, issuerId: key.issuerId } : undefined;
       const choice = { variant, scheme, configuration, method, ...(authentication ? { authentication } : {}), ...(manual ? { manual } : {}) };
       const plan = await planIosBuild(ios, choice, this.platform);
+      const version = simulator ? undefined : await readIosVersion(ios).catch(() => undefined);
+      const reused = iosReuseWarning(version?.build, this.iosHistory(ios.root) && { build: this.iosHistory(ios.root)!.versionCode, where: `an archive on ${this.iosHistory(ios.root)!.builtAt.slice(0, 10)}` });
       const commands = plan.steps.map(step => [step.command, ...step.args].join(' '));
       const what = simulator ? 'Simulator app' : 'archive and IPA';
       const detail = `Project: ${ios.root}\nWorking folder: ${plan.steps[0].directory}\n${scheme ? `Scheme: ${scheme} (${plan.choice.configuration})\n` : ''}${method ? `Export: ${method}${plan.projectExportOptions ? `, using ${plan.projectExportOptions}` : ''}\n` : ''}Commands:\n${commands.join('\n')}\n\n`
@@ -323,7 +328,7 @@ export class ProjectBuildController implements vscode.TreeDataProvider<BuildRow>
           : manual ? `Signing: manual with "${manual.identity}" and profile "${manual.profileName}" (${manual.profileUuid}) for ${manual.bundleId}, team ${manual.teamId}. Read from this Mac; nothing in the keychain or your Apple Developer account changes, and nothing is uploaded to App Store Connect.`
           : automatic ? `Signing: automatic with App Store Connect key ${key!.keyId}. You allowed Xcode to change your Apple Developer account. Nothing is uploaded to App Store Connect.`
           : 'Signing uses the project\'s settings and the certificates and provisioning profiles already on this Mac. MobileFlow does not create or change certificates or profiles, and nothing is uploaded to App Store Connect.');
-      const decision = await vscode.window.showWarningMessage(`Build ${ios.kind} iOS ${what}?`, { modal: true, detail }, 'Build iOS');
+      const decision = await vscode.window.showWarningMessage(`Build ${ios.kind} iOS ${what}?`, { modal: true, detail: reused ? `${detail}\nWarning: ${reused}` : detail }, 'Build iOS');
       if (decision !== 'Build iOS' || this.stopped || this.cancelled) return;
       this.requireLocalTrust(); entry.artifacts = []; entry.signatures = undefined;
       if (plan.exportOptions) { await mkdir(dirname(plan.exportOptions.file), { recursive: true }); await writeFile(plan.exportOptions.file, plan.exportOptions.contents); }
@@ -342,6 +347,7 @@ export class ProjectBuildController implements vscode.TreeDataProvider<BuildRow>
           await this.runner.run(step); if (this.stopped || this.cancelled) return;
         }
       } finally { if (keyFolder) await rm(keyFolder, { recursive: true, force: true }); }
+      if (version?.build !== undefined) await this.recordIosBuild(ios.root, version.build, version.name);
       entry.artifacts = await findIosOutputs(ios, variant); if (this.stopped || this.cancelled) return;
       entry.status = entry.artifacts.length ? 'iOS build succeeded' : 'iOS build succeeded · locate output in terminal';
       this.output.appendLine(`Build exited successfully.${entry.artifacts.length ? `\niOS outputs:\n${entry.artifacts.join('\n')}` : '\nNo output was found in the conventional folders. Check the task terminal.'}`);
@@ -584,11 +590,68 @@ export class ProjectBuildController implements vscode.TreeDataProvider<BuildRow>
     }, 'Export failed');
     return written;
   }
-  private async writeVersionBump(entry: FolderEntry, project: BuildProject, plan: VersionBumpPlan): Promise<void> {
+  private async applyVersionEdits(plan: VersionBumpPlan): Promise<void> {
     this.requireLocalTrust();
     // Refuse to overwrite a file that changed while the confirmation was open.
     for (const edit of plan.edits) if (await readFile(edit.file, 'utf8') !== edit.before) throw new Error(`${edit.file} changed while the version update was pending. Nothing was written; try again.`);
     for (const edit of plan.edits) await writeFile(edit.file, edit.after, 'utf8');
+  }
+  /** The highest iOS build number archived here, kept next to the Android history under its own key. */
+  private iosHistory(root: string): ReleaseRecord | undefined {
+    const saved = this.history?.get(); if (!saved || typeof saved !== 'object') return;
+    const record = (saved as Record<string, ReleaseRecord>)[`${this.key(root)}#ios`];
+    return record && Number.isSafeInteger(record.versionCode) && typeof record.builtAt === 'string' ? record : undefined;
+  }
+  private async recordIosBuild(root: string, build: number, name?: string): Promise<void> {
+    if (!this.history || (this.iosHistory(root)?.versionCode ?? 0) >= build) return;
+    const saved = this.history.get();
+    const all = { ...(saved && typeof saved === 'object' ? saved as Record<string, ReleaseRecord> : {}), [`${this.key(root)}#ios`]: { versionCode: build, versionName: name, builtAt: new Date().toISOString() } };
+    try { await this.history.set(all); } catch (error) { this.output.appendLine(`Could not save iOS build history: ${error instanceof Error ? error.message : String(error)}`); }
+  }
+  /**
+   * Bumps the iOS version and build number. The build number is raised above the current one, the highest
+   * archived here and, with an App Store Connect key, the highest uploaded build. Files change only after a confirmation.
+   */
+  async bumpIosVersion(target?: FolderTarget): Promise<void> {
+    await this.operate(target, async entry => {
+      const ios = await detectIosTarget(entry.root);
+      if (!ios) throw new Error('No iOS app was found in this folder.');
+      entry.ios = ios;
+      const current = await readIosVersion(ios), local = this.iosHistory(ios.root);
+      let remote: number | undefined, remoteNote = 'not checked (no App Store Connect key)';
+      const key = this.secrets ? await loadAscKey(this.secrets) : undefined;
+      if (key) {
+        const bundleIds = await detectIosBundleIds(ios);
+        if (bundleIds.length !== 1) remoteNote = `not checked (${bundleIds.length ? 'several bundle IDs' : 'bundle ID not found'})`;
+        else {
+          try {
+            const found = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: 'Reading uploaded builds from App Store Connect\u2026', cancellable: true }, async (_progress, cancellation) => {
+              const abort = new AbortController(); cancellation.onCancellationRequested(() => abort.abort()); return highestUploadedBuild(key, bundleIds[0], { fetch: this.fetchImpl, signal: abort.signal });
+            });
+            remote = found.build; remoteNote = !found.app ? `no app with bundle ID ${bundleIds[0]} yet` : found.build === undefined ? 'no builds uploaded yet' : `highest uploaded build ${found.build}`;
+          } catch (error) { remoteNote = `not checked (${error instanceof Error ? error.message : String(error)})`; this.output.appendLine(`App Store Connect build check skipped: ${remoteNote}`); }
+        }
+      }
+      if (this.stopped || this.cancelled) return;
+      const used = Math.max(local?.versionCode ?? 0, remote ?? 0), next = Math.max(current.build ?? 0, used) + 1;
+      const preview = (kind: BumpKind) => { try { return `${bumpVersionName(current.name, kind)} (${next})`; } catch { return undefined; } };
+      const choices = ([['build', 'Build number only'], ['patch', 'Patch'], ['minor', 'Minor'], ['major', 'Major']] as [BumpKind, string][])
+        .map(([bump, label]) => ({ bump, label, description: preview(bump) })).filter(choice => choice.description);
+      if (!choices.length) throw new Error(`No iOS version to bump was found in ${current.source}.`);
+      const picked = await vscode.window.showQuickPick(choices, { placeHolder: `Current iOS version ${current.name ?? 'unknown'} (${current.build ?? 'no build number'}). Choose the new version.` });
+      if (!picked || this.stopped || this.cancelled) return;
+      const plan = await planIosVersionBump(ios, picked.bump, used);
+      const decision = await vscode.window.showWarningMessage(`Update ${basename(ios.root)} to iOS version ${plan.to.name} (${plan.to.code})?`, { modal: true,
+        detail: `Project: ${ios.root}\nFrom: ${plan.from.name ?? 'unknown'} (${plan.from.code ?? 'no build number'})\nTo: ${plan.to.name} (${plan.to.code})\nHighest build archived here: ${local ? `${local.versionCode} (${local.builtAt.slice(0, 10)})` : 'none recorded'}\nApp Store Connect: ${remoteNote}\n\nFiles to change (version values only):\n${plan.edits.map(edit => edit.file).join('\n')}\n\nCommit or back up first if you want to undo this easily.` }, 'Update version');
+      if (decision !== 'Update version' || this.stopped || this.cancelled) return;
+      await this.applyVersionEdits(plan);
+      entry.status = `iOS version ${plan.to.name} (${plan.to.code})`;
+      this.output.appendLine(`\niOS version updated for ${ios.root}: ${plan.from.name ?? 'unknown'} (${plan.from.code ?? '-'}) to ${plan.to.name} (${plan.to.code})\n${plan.edits.map(edit => `Changed: ${edit.file}`).join('\n')}`);
+      void vscode.window.showInformationMessage(`iOS version updated to ${plan.to.name} (${plan.to.code}).`);
+    }, 'iOS version update failed');
+  }
+  private async writeVersionBump(entry: FolderEntry, project: BuildProject, plan: VersionBumpPlan): Promise<void> {
+    await this.applyVersionEdits(plan);
     entry.release = await this.inspectRelease(project);
     entry.status = `Version ${plan.to.name} (${plan.to.code})`;
     this.output.appendLine(`\nVersion updated for ${project.root}: ${plan.from.name ?? 'unknown'} (${plan.from.code ?? '-'}) → ${plan.to.name} (${plan.to.code})\n${plan.edits.map(edit => `Changed: ${edit.file}`).join('\n')}`);
