@@ -136,7 +136,11 @@ Prerequisites: a paid Apple Developer Program membership, and a team API key. In
 - an app bundle ID that is not registered (wildcard IDs such as `com.example.*` count),
 - a missing active development, ad hoc or App Store profile with a valid certificate for the app.
 
-Nothing is created, revoked or registered, and the keychain is not touched. Tested against a fake App Store Connect API only. Signing builds with the key, manual signing, device registration and iOS build numbers are the remaining parts of #14.
+Nothing is created, revoked or registered, and the keychain is not touched.
+
+**Automatic signing with the key.** When an API key is set up, **Build iOS · Archive and IPA…** for Xcode, React Native and Expo apps asks how to sign: the signing already on this Mac (the default, which changes nothing in your account), or automatic signing with the key. Automatic signing needs a separate confirmation, **Allow account changes**, because `-allowProvisioningUpdates` lets Xcode register the bundle ID and connected devices, create a signing certificate (adding its private key to the login keychain) and create or renew provisioning profiles. MobileFlow then writes the key to a private temporary folder (file mode 0600), passes `-allowProvisioningUpdates -authenticationKeyPath <file> -authenticationKeyID <id> -authenticationKeyIssuerID <issuer>` to both the archive and export steps, and deletes the folder when the build ends, fails or is cancelled. The confirmation shows `<temporary key file>` instead of the path. Flutter apps are not offered this, because `flutter build ipa` cannot pass the key to Xcode.
+
+Tested against a fake App Store Connect API and fake Xcode only. Manual signing, device registration and iOS build numbers are the remaining parts of #14.
 
 ## Find an existing APK automatically
 

@@ -12,7 +12,9 @@ export interface IosTarget { root: string; directory: string; kind: IosKind; con
 export interface IosSchemes { schemes: string[]; configurations: string[] }
 /** One step of an iOS build, run as a VS Code task like Android builds. */
 export interface IosPlan { directory: string; command: string; args: string[]; shell: false; label: string; kind: string }
-export interface IosBuildChoice { variant: IosVariant; scheme?: string; configuration?: string; method?: ExportMethod }
+/** An App Store Connect key file that lets Xcode manage signing in the developer account (-allowProvisioningUpdates). */
+export interface XcodeAuthentication { keyPath: string; keyId: string; issuerId: string }
+export interface IosBuildChoice { variant: IosVariant; scheme?: string; configuration?: string; method?: ExportMethod; authentication?: XcodeAuthentication }
 export interface IosBuildPlan {
   target: IosTarget; choice: IosBuildChoice; steps: IosPlan[];
   /** ExportOptions.plist MobileFlow writes before exporting; absent when the project provides its own. */
@@ -134,6 +136,9 @@ export async function planIosBuild(target: IosTarget, choice: IosBuildChoice, pl
   const projectExportOptions = !simulator && await isFile(join(target.directory, 'ExportOptions.plist')) ? join(target.directory, 'ExportOptions.plist') : undefined;
   const label = `${target.kind}: iOS ${simulator ? 'Simulator app' : 'archive and IPA'}`;
 
+  if (choice.authentication && simulator) throw new Error('Simulator builds do not need App Store Connect signing.');
+  if (choice.authentication && target.kind === 'Flutter') throw new Error('flutter build ipa cannot pass an App Store Connect key to Xcode. Sign in to your Apple account in Xcode instead, or open ios/Runner.xcworkspace and archive it as an Xcode project.');
+  const auth = choice.authentication ? ['-allowProvisioningUpdates', '-authenticationKeyPath', choice.authentication.keyPath, '-authenticationKeyID', choice.authentication.keyId, '-authenticationKeyIssuerID', choice.authentication.issuerId] : [];
   if (target.kind === 'Flutter') {
     if (!await isFile(join(target.root, '.dart_tool', 'package_config.json'))) throw new Error('Flutter dependencies are not prepared. Run flutter pub get in this project, then build again.');
     const flutter = await onPath('flutter', env);
@@ -156,8 +161,8 @@ export async function planIosBuild(target: IosTarget, choice: IosBuildChoice, pl
   return {
     target, choice: { ...choice, configuration }, ...(exportOptions ? { exportOptions } : {}), ...(projectExportOptions ? { projectExportOptions } : {}),
     steps: [
-      { directory: target.directory, command: XCODEBUILD, args: [...common, '-destination', 'generic/platform=iOS', '-derivedDataPath', derived, '-archivePath', archive, 'archive'], shell: false, label: `${target.kind}: iOS archive`, kind: target.kind },
-      { directory: target.directory, command: XCODEBUILD, args: ['-exportArchive', '-archivePath', archive, '-exportPath', join(derived, 'Export', choice.method!), '-exportOptionsPlist', projectExportOptions ?? exportOptions!.file], shell: false, label: `${target.kind}: export IPA`, kind: target.kind }
+      { directory: target.directory, command: XCODEBUILD, args: [...common, '-destination', 'generic/platform=iOS', '-derivedDataPath', derived, '-archivePath', archive, ...auth, 'archive'], shell: false, label: `${target.kind}: iOS archive`, kind: target.kind },
+      { directory: target.directory, command: XCODEBUILD, args: ['-exportArchive', '-archivePath', archive, '-exportPath', join(derived, 'Export', choice.method!), '-exportOptionsPlist', projectExportOptions ?? exportOptions!.file, ...auth], shell: false, label: `${target.kind}: export IPA`, kind: target.kind }
     ]
   };
 }

@@ -1,7 +1,7 @@
 import * as vscode from 'vscode';
 import { basename, dirname, isAbsolute, join, relative } from 'node:path';
-import { homedir } from 'node:os';
-import { mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
+import { homedir, tmpdir } from 'node:os';
+import { mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { BuildPlan, BuildVariant, BuildProject, detectBuildProject, findBuildApks, planBuild, planExpoAndroidSetup, planFlutterGradleRelease } from './projectBuild';
 import { BuildTaskRunner } from './BuildTaskRunner';
 import { detectIosBundleIds, detectIosTarget, EXPORT_METHODS, ExportMethod, findIosOutputs, IOS_NEEDS_MAC, IosTarget, IosVariant, listSchemes, planIosBuild, planPodInstall } from './iosBuild';
@@ -12,7 +12,7 @@ import { CommandCancelled, ProcessExecutor, ProcessRunner } from '../utils/proce
 import { ArtifactSignature, findSignatureTools, SignatureTools, signatureLabel, signatureReport, verifyArtifact } from './artifactSignature';
 import { Fetch } from '../publish/googleAuth';
 import { managePlayAccess, manageRollout, publishToPlay } from '../publish/playPublishFlow';
-import { checkIosSigning, manageAppStoreAccess } from '../publish/ascFlow';
+import { checkIosSigning, loadAscKey, manageAppStoreAccess } from '../publish/ascFlow';
 import { describeReleaseStep, ReleaseStep, runReleasePipeline, validateReleasePipeline } from '../workflows/releasePipeline';
 import { ACTIONS_SECRETS, detectPackageManager, findRepositoryRoot, renderActionsWorkflow } from '../workflows/actionsExport';
 import { createUploadKeystore, deleteSigningProfile, injectedSigningEnv, inspectKeystore, loadSigningProfile, saveSigningProfile, SecretStore, SigningProfile } from './signingProfile';
@@ -289,22 +289,51 @@ export class ProjectBuildController implements vscode.TreeDataProvider<BuildRow>
         method = (await vscode.window.showQuickPick(EXPORT_METHODS.map(option => ({ label: option.label, detail: option.detail, method: option.method })), { placeHolder: 'Choose how to export the IPA' }))?.method;
         if (!method || this.stopped || this.cancelled) return;
       }
-      const plan = await planIosBuild(ios, { variant, scheme, configuration, method }, this.platform);
+      // Automatic signing with the App Store Connect key lets Xcode change the developer account, so it is opt-in twice.
+      const key = !simulator && !flutter && this.secrets ? await loadAscKey(this.secrets) : undefined;
+      let automatic = false;
+      if (key) {
+        const signing = await vscode.window.showQuickPick([
+          { label: 'Use the signing already on this Mac', detail: 'Certificates and profiles in the keychain and Xcode. Nothing changes in your Apple Developer account.', automatic: false },
+          { label: `Automatic signing with App Store Connect key ${key.keyId}`, detail: 'Xcode may register the bundle ID and devices, and create or renew certificates and profiles in your Apple Developer account.', automatic: true }
+        ], { placeHolder: 'Choose how to sign the archive' });
+        if (!signing || this.stopped || this.cancelled) return;
+        automatic = signing.automatic;
+      }
+      if (automatic && key) {
+        const allow = await vscode.window.showWarningMessage('Allow Xcode to change your Apple Developer account?', { modal: true,
+          detail: `Project: ${ios.root}\nApp Store Connect key: ${key.keyId} (issuer ${key.issuerId})\n\nWith -allowProvisioningUpdates, Xcode may register the app's bundle ID and connected devices, create a signing certificate and add its private key to your login keychain, and create or renew provisioning profiles. These changes stay in your Apple Developer account after the build. The key is written to a private temporary file for this build only and deleted afterwards.` }, 'Allow account changes');
+        if (allow !== 'Allow account changes' || this.stopped || this.cancelled) return;
+      }
+      const authentication = automatic && key ? { keyPath: '<temporary key file>', keyId: key.keyId, issuerId: key.issuerId } : undefined;
+      const choice = { variant, scheme, configuration, method, ...(authentication ? { authentication } : {}) };
+      const plan = await planIosBuild(ios, choice, this.platform);
       const commands = plan.steps.map(step => [step.command, ...step.args].join(' '));
       const what = simulator ? 'Simulator app' : 'archive and IPA';
       const detail = `Project: ${ios.root}\nWorking folder: ${plan.steps[0].directory}\n${scheme ? `Scheme: ${scheme} (${plan.choice.configuration})\n` : ''}${method ? `Export: ${method}${plan.projectExportOptions ? `, using ${plan.projectExportOptions}` : ''}\n` : ''}Commands:\n${commands.join('\n')}\n\n`
         + `Only continue if you trust this folder and its build scripts. The build executes project and dependency code, including build phases and package plugins, writes build outputs and may download Swift packages${flutter && ios.podfile ? '. Flutter runs pod install itself when needed' : ''}. `
         + (simulator ? 'Simulator apps are not signed for devices. MobileFlow does not boot a Simulator or install the app.'
+          : automatic ? `Signing: automatic with App Store Connect key ${key!.keyId}. You allowed Xcode to change your Apple Developer account. Nothing is uploaded to App Store Connect.`
           : 'Signing uses the project\'s settings and the certificates and provisioning profiles already on this Mac. MobileFlow does not create or change certificates or profiles, and nothing is uploaded to App Store Connect.');
       const decision = await vscode.window.showWarningMessage(`Build ${ios.kind} iOS ${what}?`, { modal: true, detail }, 'Build iOS');
       if (decision !== 'Build iOS' || this.stopped || this.cancelled) return;
       this.requireLocalTrust(); entry.artifacts = []; entry.signatures = undefined;
       if (plan.exportOptions) { await mkdir(dirname(plan.exportOptions.file), { recursive: true }); await writeFile(plan.exportOptions.file, plan.exportOptions.contents); }
       this.output.appendLine(`\n${new Date().toISOString()}: ${ios.kind} iOS ${what} build\nProject: ${ios.root}\n${commands.join('\n')}\nCompiler output: MobileFlow task terminal.`);
-      for (const step of plan.steps) {
-        entry.status = `${step.label.slice(step.label.indexOf(': ') + 2)}…`; this.changed.fire();
-        await this.runner.run(step); if (this.stopped || this.cancelled) return;
-      }
+      let keyFolder: string | undefined;
+      try {
+        let steps = plan.steps;
+        if (authentication && key) {
+          keyFolder = await mkdtemp(join(tmpdir(), 'mobileflow-asc-'));
+          const keyPath = join(keyFolder, `AuthKey_${key.keyId}.p8`);
+          await writeFile(keyPath, key.privateKey, { mode: 0o600 });
+          steps = (await planIosBuild(ios, { ...choice, authentication: { ...authentication, keyPath } }, this.platform)).steps;
+        }
+        for (const step of steps) {
+          entry.status = `${step.label.slice(step.label.indexOf(': ') + 2)}…`; this.changed.fire();
+          await this.runner.run(step); if (this.stopped || this.cancelled) return;
+        }
+      } finally { if (keyFolder) await rm(keyFolder, { recursive: true, force: true }); }
       entry.artifacts = await findIosOutputs(ios, variant); if (this.stopped || this.cancelled) return;
       entry.status = entry.artifacts.length ? 'iOS build succeeded' : 'iOS build succeeded · locate output in terminal';
       this.output.appendLine(`Build exited successfully.${entry.artifacts.length ? `\niOS outputs:\n${entry.artifacts.join('\n')}` : '\nNo output was found in the conventional folders. Check the task terminal.'}`);
