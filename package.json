@@ -247,6 +247,18 @@
         "icon": "$(account)"
       },
       {
+        "command": "mobileflow.manageAppStoreAccess",
+        "title": "Manage App Store Connect Access",
+        "category": "MobileFlow",
+        "icon": "$(account)"
+      },
+      {
+        "command": "mobileflow.checkIosSigning",
+        "title": "Check iOS Signing",
+        "category": "MobileFlow",
+        "icon": "$(shield)"
+      },
+      {
         "command": "mobileflow.managePlayRollout",
         "title": "Manage Google Play Rollout",
         "category": "MobileFlow",

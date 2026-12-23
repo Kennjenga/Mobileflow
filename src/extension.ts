@@ -60,6 +60,8 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand('mobileflow.setUpSigning', (folder) => projectBuild.setUpSigning(folder)),
     vscode.commands.registerCommand('mobileflow.publishToPlay', (folder) => projectBuild.publishToPlay(folder)),
     vscode.commands.registerCommand('mobileflow.managePlayAccess', () => projectBuild.managePlayAccess()),
+    vscode.commands.registerCommand('mobileflow.manageAppStoreAccess', () => projectBuild.manageAppStoreAccess()),
+    vscode.commands.registerCommand('mobileflow.checkIosSigning', (folder) => projectBuild.checkIosSigning(folder)),
     vscode.commands.registerCommand('mobileflow.managePlayRollout', (folder) => projectBuild.managePlayRollout(folder)),
     vscode.commands.registerCommand('mobileflow.cancelProjectBuild', () => projectBuild.cancel()),
     vscode.commands.registerCommand('mobileflow.showBuildOutput', () => projectBuild.showOutput()),
