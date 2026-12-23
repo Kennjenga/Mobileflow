@@ -5,7 +5,7 @@ import { mkdirSync, writeFileSync, chmodSync, readFileSync, existsSync } from 'n
 import { mkdtemp as createTempDirectory, realpath, mkdir, writeFile, chmod, rm, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { generateKeyPairSync } from 'node:crypto';
+import { createHash, generateKeyPairSync } from 'node:crypto';
 import type { BuildPlan } from '../src/build/projectBuild';
 import { CommandCancelled } from '../src/utils/processRunner';
 // Match the canonical paths used by the build controller, including macOS
@@ -400,7 +400,7 @@ test('iOS archive builds list schemes, confirm every command, then archive and e
     approval=undefined;await controller.buildIos(undefined,'ios-archive');
     assert.equal(executions.length,before,'nothing runs until the build is confirmed');
     assert.deepEqual(listed,[['-list','-json','-workspace',join(root,'Demo.xcworkspace')]]);
-    assert.deepEqual(picks,[['Demo','DemoWidget'],['Release','Debug'],['Development','Ad hoc','App Store']]);
+    assert.deepEqual(picks,[['Demo','DemoWidget'],['Release','Debug'],['Development','Ad hoc','App Store'],["Use the project's signing settings",'Manual: choose a certificate and profile on this Mac']]);
     assert.match(lastWarningDetail,/Scheme: Demo \(Release\)\nExport: ad-hoc\nCommands:\n\/usr\/bin\/xcodebuild -workspace .* archive\n\/usr\/bin\/xcodebuild -exportArchive /);
     assert.match(lastWarningDetail,/does not create or change certificates or profiles, and nothing is uploaded/);
 
@@ -477,6 +477,39 @@ test('automatic iOS signing needs a separate account-change consent and the key 
     autoExit=1;seen.length=0;approvals=['Allow account changes','Build iOS'];await controller.buildIos(undefined,'ios-archive');
     assert.equal(seen.length,1);assert.ok(!existsSync(seen[0].path),'the key file is deleted when the build fails too');
   } finally { projectPicker=undefined;beforeTaskExit=undefined;autoExit=null;approvals=[];approval=undefined;controller.dispose(); await rm(root,{recursive:true,force:true}); }
+});
+test('manual iOS signing offers only usable installed profiles, signs with the chosen one and refuses multi-target apps', async () => {
+  const root = await mkdtemp(join(tmpdir(),'MobileFlow ios manual-'));
+  await mkdir(join(root,'Demo.xcworkspace'),{recursive:true});await mkdir(join(root,'Demo.xcodeproj'),{recursive:true});
+  await writeFile(join(root,'Demo.xcodeproj','project.pbxproj'),'PRODUCT_BUNDLE_IDENTIFIER = xyz.kennbuilds.app;\nPRODUCT_BUNDLE_IDENTIFIER = xyz.kennbuilds.appTests;');
+  const profiles=join(root,'profiles');await mkdir(profiles);await writeFile(join(profiles,'store.mobileprovision'),'');
+  const der=Buffer.from('distribution certificate');const sha1=createHash('sha1').update(der).digest('hex').toUpperCase();
+  const decoded=`<plist version="1.0"><dict><key>Name</key><string>Demo Store</string><key>UUID</key><string>11111111-2222-3333-4444-555555555555</string><key>TeamIdentifier</key><array><string>ABCDE12345</string></array><key>ExpirationDate</key><date>2099-01-01T00:00:00Z</date><key>DeveloperCertificates</key><array><data>${der.toString('base64')}</data></array><key>Entitlements</key><dict><key>application-identifier</key><string>ABCDE12345.xyz.kennbuilds.app</string><key>get-task-allow</key><false/></dict></dict></plist>`;
+  const securityCalls:string[]=[];
+  const processes={run:async(file:string,args:readonly string[])=>{
+    if(file==='/usr/bin/xcodebuild')return {stdout:Buffer.from('{"workspace":{"schemes":["Demo"]}}'),stderr:Buffer.alloc(0)};
+    securityCalls.push(args[0]);
+    return {stdout:Buffer.from(args[0]==='find-identity'?`  1) ${sha1} "Apple Distribution: Ken (ABCDE12345)"\n`:decoded),stderr:Buffer.alloc(0)};
+  }};
+  const controller=new ProjectBuildController({appendLine(){},show(){}} as any,undefined,{processes,platform:'darwin',profileFolders:[profiles]});
+  selectedFolder=root;selectedFolders=undefined;approvals=[];afterApproval=undefined;vscode.workspace.isTrusted=true;vscode.env.remoteName=undefined;
+  projectPicker=items=>items.find(item=>item.label==='App Store'||item.label?.startsWith('Manual'))??items[0];
+  const before=executions.length;
+  try {
+    await controller.select();
+    approval=undefined;await controller.buildIos(undefined,'ios-archive');
+    assert.equal(executions.length,before);assert.deepEqual(securityCalls,['find-identity','cms'],'only read-only security commands run');
+    assert.match(lastWarningDetail,/Signing: manual with "Apple Distribution: Ken \(ABCDE12345\)" and profile "Demo Store" \(11111111-2222-3333-4444-555555555555\) for xyz\.kennbuilds\.app, team ABCDE12345\. Read from this Mac; nothing in the keychain or your Apple Developer account changes/);
+    assert.match(lastWarningDetail,/CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM=ABCDE12345 CODE_SIGN_IDENTITY=Apple Distribution: Ken \(ABCDE12345\) PROVISIONING_PROFILE_SPECIFIER=11111111-2222-3333-4444-555555555555 archive/);
+
+    approval='Build iOS';autoExit=0;await controller.buildIos(undefined,'ios-archive');
+    assert.equal(executions.length,before+2);
+    assert.match(await readFile(join(root,'build','mobileflow-ios','ExportOptions-app-store.plist'),'utf8'),/<string>manual<\/string>[\s\S]*<key>xyz\.kennbuilds\.app<\/key>\n    <string>11111111-2222-3333-4444-555555555555<\/string>/);
+
+    await writeFile(join(root,'Demo.xcodeproj','project.pbxproj'),'PRODUCT_BUNDLE_IDENTIFIER = xyz.kennbuilds.app;\nPRODUCT_BUNDLE_IDENTIFIER = xyz.kennbuilds.app.widget;');
+    const count=executions.length;await controller.buildIos(undefined,'ios-archive');
+    assert.equal(executions.length,count);assert.match(errors.at(-1)!,/2 bundle IDs \(xyz\.kennbuilds\.app, xyz\.kennbuilds\.app\.widget\).*applies one profile to every target/);
+  } finally { projectPicker=undefined;autoExit=null;approval=undefined;controller.dispose(); await rm(root,{recursive:true,force:true}); }
 });
 test('Update Google Play store listing sends nothing until confirmed, then updates text and images in one edit', async () => {
   const root = await mkdtemp(join(tmpdir(),'MobileFlow play listing-'));
