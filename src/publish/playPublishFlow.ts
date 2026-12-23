@@ -8,6 +8,7 @@ import { accessToken, Fetch, parseServiceAccount, ServiceAccount } from './googl
 import { PlayTrack, publishBundle, PublishRequest, PublishResult, ReleaseNote, ReleaseStatus } from './playPublisher';
 import { detectApplicationId, readRepositoryReleaseNotes } from './playProject';
 import { percent, readStagedReleases, RolloutAction, updateRollout } from './playRollout';
+import { describeListing, ListingSyncResult, readRepositoryListing, syncListing, validateListings } from './playListing';
 
 const ACCOUNT_KEY = 'mobileflow.play.serviceAccount.v1';
 const SETUP_GUIDE = 'https://developers.google.com/android-publisher/getting_started';
@@ -114,6 +115,28 @@ export async function manageRollout(context: RolloutContext): Promise<string | u
   output.appendLine(`\n${new Date().toISOString()} — Google Play rollout\n${summary}`);
   void vscode.window.showInformationMessage(`Rollout ${outcome}.`);
   return summary;
+}
+
+/** Uploads store listing text and images from fastlane/metadata/android. Every network call happens after the confirmation. */
+export async function syncPlayListing(context: RolloutContext): Promise<ListingSyncResult | undefined> {
+  const { project, output } = context;
+  const listings = await readRepositoryListing(project.root);
+  if (!listings.length) throw new Error('No store listing was found. Add fastlane/metadata/android/<language>/title.txt, short_description.txt, full_description.txt or images/ (the fastlane supply layout).');
+  await validateListings(listings);
+  const account = await ensurePlayAccount(context.secrets); if (!account) return;
+  const packageName = await askPackageName(project); if (!packageName) return;
+  const summary = `Project: ${project.root}\nApp: ${packageName}\n${listings.map(describeListing).join('\n')}\nService account: ${account.client_email}`;
+  if (await vscode.window.showWarningMessage(`Update the Google Play store listing of ${packageName}?`, { modal: true,
+    detail: `${summary}\n\nText fields replace the current ones. Each image type listed replaces every image of that type on Google Play. Fields and image types not in the repository are left as they are. Google may review the listing before it goes live.` }, 'Update store listing') !== 'Update store listing') return;
+  output.appendLine(`\n${new Date().toISOString()}: Google Play store listing\n${summary}`);
+  const result = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: 'Updating the Google Play store listing', cancellable: true }, async (progress, cancellation) => {
+    const abort = new AbortController(); cancellation.onCancellationRequested(() => abort.abort());
+    const token = await accessToken(account, context.fetch, abort.signal);
+    return syncListing(packageName, listings, token, { fetch: context.fetch, signal: abort.signal, serviceAccount: account.client_email, onStep: step => { progress.report({ message: step }); output.appendLine(`${step}...`); } });
+  });
+  output.appendLine(`Store listing updated for ${result.languages.join(', ')}: ${result.textUpdates} text update(s), ${result.imagesUploaded} image(s) uploaded.`);
+  void vscode.window.showInformationMessage(`Google Play store listing updated for ${result.languages.length} language(s).`);
+  return result;
 }
 
 /** The full publish flow. Every network call happens after the final confirmation. */
