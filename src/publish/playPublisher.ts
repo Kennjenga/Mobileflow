@@ -62,7 +62,8 @@ export interface PlayApiOptions { fetch?: Fetch; signal?: AbortSignal; serviceAc
 export interface PlayEdit {
   get<T>(path: string): Promise<T>;
   put<T>(path: string, body: unknown): Promise<T>;
-  upload<T>(path: string, bytes: Uint8Array): Promise<T>;
+  delete<T>(path: string): Promise<T>;
+  upload<T>(path: string, bytes: Uint8Array, contentType?: string): Promise<T>;
 }
 /**
  * Runs `work` inside one Play edit. With `commit`, a successful run is committed; otherwise (read-only use)
@@ -89,7 +90,8 @@ export async function withPlayEdit<T>(packageName: string, token: string, option
     result = await work({
       get: path => call('GET', `${editUrl}/${path}`),
       put: (path, body) => call('PUT', `${editUrl}/${path}`, body),
-      upload: (path, bytes) => call('POST', `${uploadUrl}/${path}`, bytes, 'application/octet-stream')
+      delete: path => call('DELETE', `${editUrl}/${path}`),
+      upload: (path, bytes, contentType = 'application/octet-stream') => call('POST', `${uploadUrl}/${path}`, bytes, contentType)
     });
     if (options.commit) { options.onCommit?.(); await call('POST', `${editUrl}:commit`); }
   } catch (error) { await discard(); throw error; }
