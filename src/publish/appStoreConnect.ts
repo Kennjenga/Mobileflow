@@ -187,3 +187,16 @@ export async function enableDevice(key: AscKey, id: string, options: { fetch?: F
     { data: { type: 'devices', id, attributes: { status: 'ENABLED' } } });
   return toDevice(body.data);
 }
+
+/**
+ * The highest whole-number build (CFBundleVersion) uploaded for the app with this bundle ID, from its 200 most
+ * recent builds. `app` is false when App Store Connect has no app with that bundle ID. Read-only.
+ */
+export async function highestUploadedBuild(key: AscKey, bundleId: string, options: { fetch?: Fetch; signal?: AbortSignal } = {}): Promise<{ app: boolean; build?: number }> {
+  const apps = await send<Page<{ bundleId?: string }>>('GET', `apps?filter[bundleId]=${encodeURIComponent(bundleId)}&limit=10`, key, options);
+  const app = (apps.data ?? []).find(item => item.attributes?.bundleId === bundleId);
+  if (!app) return { app: false };
+  const builds = await send<Page<{ version?: string }>>('GET', `builds?filter[app]=${encodeURIComponent(app.id)}&sort=-uploadedDate&limit=200`, key, options);
+  const numbers = (builds.data ?? []).map(item => item.attributes?.version ?? '').filter(version => /^\d{1,9}$/.test(version)).map(Number);
+  return numbers.length ? { app: true, build: Math.max(...numbers) } : { app: true };
+}

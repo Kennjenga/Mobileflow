@@ -146,7 +146,15 @@ Nothing is created, revoked or registered, and the keychain is not touched.
 
 **Register a device.** **MobileFlow: Register iOS Device in Apple Developer Account** offers iPhones and iPads found by iOS discovery, or a typed UDID (40 hex characters, or the newer `ABCDEF01-0123456789ABCDEF` form). It first looks the UDID up (`GET /v1/devices?filter[udid]=`). An enabled device is reported and nothing is written. A disabled one can be re-enabled (`PATCH`), and a new one registered (`POST /v1/devices`, platform `IOS`), each only after a confirmation that names the UDID and device name and explains that Apple allows 100 devices of each type per membership year and that removing a device does not free its slot until renewal. Existing profiles do not change; regenerate them, or let Xcode do it with automatic signing.
 
-Tested against a fake App Store Connect API, fake Xcode and fake `security` output only. iOS build numbers are the remaining part of #14.
+**iOS version and build number.** **Bump iOS version…** (or **MobileFlow: Bump iOS Version and Build Number**) changes the marketing version (`CFBundleShortVersionString`) and build number (`CFBundleVersion`) after a confirmation that lists every file:
+
+- Xcode and React Native: every literal `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` in `project.pbxproj`. Build-setting references such as `$(MARKETING_VERSION)` are left alone. MobileFlow refuses when targets or configurations disagree (the app and its extensions must match for App Store builds), or when an app `Info.plist` hard-codes the version instead of using `$(MARKETING_VERSION)` and `$(CURRENT_PROJECT_VERSION)`.
+- Flutter: the `version: x.y.z+N` line in `pubspec.yaml`.
+- Expo: `expo.version` and `expo.ios.buildNumber` in `app.json`, and literal values in a generated `ios/` project when they agree.
+
+Only whole-number build numbers are bumped. The new build number is higher than the current one, the highest build number MobileFlow recorded after a successful archive of this project, and, when an App Store Connect key is set up, the highest build uploaded for the app's bundle ID (read-only: `GET /v1/apps` and `GET /v1/builds`, the 200 most recent). If App Store Connect cannot be read, the confirmation says so. Archive confirmations warn when the current build number is not above the one recorded for this project.
+
+Tested against a fake App Store Connect API, fake Xcode and fake `security` output only.
 
 ## Find an existing APK automatically
 
